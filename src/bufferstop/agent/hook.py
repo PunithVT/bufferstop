@@ -382,7 +382,7 @@ def main(argv: list[str] | None = None, program: list[str] | None = None) -> int
         event = json.load(sys.stdin)
         before = event["hook_event_name"] == "PreToolUse"
         memory = SharedMemory(args.memory)
-        if args.agent == "copilot":
+        if args.agent != "codex":  # Copilot also runs the hooks in a project's .claude folder.
             event = copilot.as_claude_sends(event, args.gateway, memory)
         # Without the audit key: the hook runs in the agent's environment, which the agent can read.
         audit = JsonlAuditLog(args.memory / AUDIT_LOG, event["session_id"], watch=args.watch)

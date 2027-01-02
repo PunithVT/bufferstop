@@ -18,7 +18,7 @@ PROJECT_SETTINGS = ("settings.json", "settings.local.json")
 def as_claude_sends(
     event: dict[str, Any], gateways: Iterable[str], memory: SharedMemory
 ) -> dict[str, Any]:
-    """The same event in the form that Claude Code sends."""
+    """The same event in the form that Claude Code sends. Claude Code's own stay as they are."""
     event = dict(event)
     if "parent_agent_id" in event:
         # What a subagent reads reaches the agent that started it, so they share one record.

@@ -305,6 +305,12 @@ bufferstop-hook --agent copilot --policy policy.yaml --memory ~/.bufferstop --ga
 - If the hook takes longer than 30 seconds, Copilot goes on without it. A project can also turn your
   hooks off with `disableAllHooks` in `.github/copilot/settings.json`. Calls through the gateway are
   still blocked then.
+- Copilot also runs the hooks in `.claude/settings.json` of a project that you trust. The settings for
+  Claude Code work there too.
+- VS Code uses the same hooks if you pick **Copilot** as the session target, as its
+  [documentation](https://code.visualstudio.com/docs/agent-customization/hooks) says. Do not rely on
+  the hook with the target **Local**, which is being removed: its tools have other names, so the
+  hook cannot tell which files they change.
 - Tried with Copilot CLI 1.0.129 on Linux and Windows, with a scripted model. Not tried in VS Code.
 
 **This is a guardrail, not a wall.** The hook guesses from the words in a command. It does not notice
