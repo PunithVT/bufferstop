@@ -52,7 +52,7 @@ tools and their arguments. Where a name leaves doubt the draft is strict, so exp
 server can choose misleading names, so a draft is no proof that a tool is harmless.
 
 Nine widely used servers get labels that were chosen by reading what their tools do. Bufferstop goes by
-the command you type, not by what the server says:
+the command or address you type, not by what the server says:
 
 | Command | What the draft allows |
 | --- | --- |
@@ -65,6 +65,13 @@ the command you type, not by what the server says:
 | `uvx mcp-server-git` | Reading, staging and new branches. Commits, merges and checkouts need approval |
 | `uvx duckduckgo-mcp-server` | Searching the web and opening pages |
 | `uvx awslabs.aws-documentation-mcp-server` | Searching and reading the documentation |
+| `--url` with a public documentation server (below) | Searching and reading |
+
+The hosted servers it knows are `https://learn.microsoft.com/api/mcp`,
+`https://knowledge-mcp.global.api.aws`, `https://docs.mcp.cloudflare.com/mcp`,
+`https://mcp.context7.com/mcp`, `https://mcp.deepwiki.com/mcp` and `https://mcp.grep.app`, if you use
+them without a token or sign-in. What the agent asks goes to the company that runs the server, so
+these tools are blocked once the session has handled both private data and untrusted content.
 
 Without `--isolated`, a browser may be signed in to your accounts, so the draft stays strict. Without
 `--no-file-navigations`, Chrome DevTools also opens files on your computer.

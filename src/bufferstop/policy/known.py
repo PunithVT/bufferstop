@@ -1,7 +1,7 @@
 """Labels for widely used tool servers, chosen by reading what their tools do.
 
-The server is known by the command that the user typed, never by what the server says about
-itself. Tools that are missing here, such as new ones, are guessed from their name.
+The server is known by the command or address that the user typed, never by what the server says
+about itself. Tools that are missing here, such as new ones, are guessed from their name.
 """
 
 import re
@@ -143,6 +143,54 @@ _KNOWN_PYTHON = {
         "see it.",
     ),
 }
+# Hosted servers that anyone can use without an account, so nothing they return is private. What the
+# agent asks goes to the operator.
+_PUBLIC = "Nothing it returns counts as private, as it only has public {}."
+_KNOWN_URLS = {
+    "https://docs.mcp.cloudflare.com/mcp": KnownServer(
+        "the Cloudflare documentation server",
+        _labels(
+            ("search_cloudflare_documentation", {_U, _E}),
+            ("migrate_pages_to_workers_guide", {_U}),
+        ),
+        _PUBLIC.format("documentation"),
+    ),
+    "https://knowledge-mcp.global.api.aws": KnownServer(
+        "the AWS Knowledge server",
+        _labels(
+            (
+                "aws___get_regional_availability aws___read_documentation aws___retrieve_skill "
+                "aws___search_documentation",
+                {_U, _E},
+            ),
+            ("aws___list_regions", {_U}),
+        ),
+        _PUBLIC.format("documentation"),
+    ),
+    "https://learn.microsoft.com/api/mcp": KnownServer(
+        "the Microsoft Learn server",
+        _labels(
+            (
+                "microsoft_code_sample_search microsoft_docs_fetch microsoft_docs_search",
+                {_U, _E},
+            ),
+        ),
+        _PUBLIC.format("documentation"),
+    ),
+    "https://mcp.context7.com/mcp": KnownServer(
+        "the Context7 server", _CONTEXT7, _PUBLIC.format("documentation")
+    ),
+    "https://mcp.deepwiki.com/mcp": KnownServer(
+        "the DeepWiki server",
+        _labels(("ask_wiki_question read_wiki_contents read_wiki_structure", {_U, _E})),
+        _PUBLIC.format("repositories"),
+    ),
+    "https://mcp.grep.app": KnownServer(
+        "the grep.app server",
+        _labels(("searchGitHub", {_U, _E})),
+        _PUBLIC.format("repositories"),
+    ),
+}
 # A version, but not another source, such as "npm:other-package" or a URL.
 _PACKAGE = re.compile(r"((?:@[\w.-]+/)?[\w.-]+)(?:@[\w.^~-]+)?", re.ASCII)
 _PYTHON_PACKAGE = re.compile(r"([\w.-]+)(?:(?:@|==)[\w.+!-]+)?", re.ASCII)
@@ -212,3 +260,8 @@ def known_server(command: Sequence[str], env: Sequence[str]) -> KnownServer | No
         if not safe or not condition.needed.issubset(words):
             return condition.otherwise
     return _KNOWN.get(package[1])
+
+
+def known_url(url: str, *, signed_in: bool) -> KnownServer | None:
+    """Recognise a hosted server by its exact address. An account could hold private data."""
+    return None if signed_in else _KNOWN_URLS.get(url.removesuffix("/"))
