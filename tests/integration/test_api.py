@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
 from bufferstop.api import Settings, create_app
-from bufferstop.api.database import connect, has_tables, overwrite_erased_data
+from bufferstop.api.database import check_tables, connect, overwrite_erased_data
 from bufferstop.api.settings import DATABASE_URL
 from bufferstop.api.store import Store
 from bufferstop.tokens import ConfigError
@@ -53,7 +53,7 @@ def add_event(api: TestClient, **changes: Any) -> None:
 def ask(api: TestClient, **changes: Any) -> str:
     response = api.post("/api/gateway/approvals", json=APPROVAL | changes, headers=AS_GATEWAY)
     assert response.status_code == 201, response.text
-    assert set(response.json()) == {"id", "status", "expires_at"}
+    assert set(response.json()) == {"id", "status", "expires_at", "decided_by"}
     return response.json()["id"]
 
 
@@ -216,7 +216,7 @@ def test_decision_is_final_and_erases_arguments(
     # A decision made in time does not turn into an expiry.
     clock.advance(1000)
     state = api.get(f"/api/gateway/approvals/{approval_id}", headers=AS_GATEWAY).json()
-    assert (set(state), state["status"]) == ({"id", "status", "expires_at"}, status)
+    assert (set(state), state["status"]) == ({"id", "status", "expires_at", "decided_by"}, status)
 
 
 @pytest.mark.parametrize("first_use", ["gateway", "list", "decide", "add"])
@@ -357,9 +357,20 @@ def test_migrations_match_the_models(
     config = Config(ROOT / "alembic.ini")
     command.check(config)
     command.downgrade(config, "base")
-    assert not has_tables(engine)
+    with pytest.raises(ConfigError, match="--migrate"):
+        check_tables(engine)
+    command.upgrade(config, "0005")  # Every table exists, but a column is missing.
+    with pytest.raises(ConfigError, match="--migrate"):
+        check_tables(engine)
     command.upgrade(config, "head")
-    assert has_tables(engine)
+    check_tables(engine)
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE alembic_version SET version_num = '9999'"))
+    try:
+        with pytest.raises(ConfigError, match="newer version"):
+            check_tables(engine)
+    finally:
+        command.stamp(config, "head", purge=True)
 
 
 def test_sqlite_file_is_private_and_erased(tmp_path: Path) -> None:
@@ -449,8 +460,8 @@ def test_a_stop_waits_for_a_restart_that_is_being_saved(
     store = Store(engine, clock)
     store.set_stop(True)
     if engine.dialect.name != "postgresql":
-        assert store.set_stop(False).stopped is False
-        assert store.set_stop(True).stopped is True
+        assert store.set_stop(False)[0].stopped is False
+        assert store.set_stop(True)[0].stopped is True
         return
     other = connect(database_url)
     with ThreadPoolExecutor(1) as pool:
@@ -459,6 +470,6 @@ def test_a_stop_waits_for_a_restart_that_is_being_saved(
             pressed = pool.submit(store.set_stop, True)
             time.sleep(0.3)
             assert not pressed.done()
-        assert pressed.result(5).stopped is True
+        assert pressed.result(5)[0].stopped is True
     other.dispose()
     assert store.get_stop().stopped is True

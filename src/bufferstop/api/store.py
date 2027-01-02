@@ -1,12 +1,13 @@
 """Reads and writes events and approvals."""
 
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from random import Random, SystemRandom
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import Engine, delete, func, select, update
+from sqlalchemy import Engine, Select, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from bufferstop.api.database import (
@@ -30,12 +31,29 @@ from bufferstop.api.schemas import (
     StopState,
 )
 from bufferstop.approval import ApprovalStatus
-from bufferstop.audit.chain import AUDIT_KEY, Checker, Link, LogChangedError, check_seal, seal
+from bufferstop.audit.chain import (
+    AUDIT_KEY,
+    START,
+    Checker,
+    Link,
+    LogChangedError,
+    check_seal,
+    parse_checkpoint,
+    seal,
+)
 from bufferstop.audit.export import Emit
 from bufferstop.models import Action
 from bufferstop.text import clean
+from bufferstop.tokens import ConfigError
 
 MAX_PENDING_PER_SESSION = 20
+# Rules of the events that the API adds itself. No gateway may send them.
+ENTRIES_REMOVED = "old_entries_removed"
+STOPPED = "stopped_by_person"
+STOP_LIFTED = "stop_lifted_by_person"
+OWN_RULES = (ENTRIES_REMOVED, STOPPED, STOP_LIFTED)
+MIN_KEEP_DAYS = 31  # A day more than the drills of SCORE_PERIOD.
+_REMOVE_AT_ONCE = 1000
 # A drill waits this long, so that it does not appear next to the request it copies.
 DRILL_DELAY = (60, 300)
 # A drill that no open page has asked for by then is dropped.
@@ -93,25 +111,75 @@ class Store:
 
     def add_event(self, event: NewEvent) -> Event:
         with Session(self.engine) as db, db.begin():
-            # An update first, so that the next writer waits, also on SQLite.
-            newest = db.execute(
-                update(NewestEventRow)
-                .where(NewestEventRow.id == 1)
-                .values(seq=NewestEventRow.seq + 1)
-                .returning(NewestEventRow.seq, NewestEventRow.hash)
-            ).one()
-            row = EventRow(time=self._clock(), **event.model_dump(mode="json"))
-            sealed = seal(_content(row), Link(newest.seq - 1, newest.hash), self._audit_key)
-            row.seq, row.prev, row.hash = sealed["seq"], sealed["prev"], sealed["hash"]
-            db.add(row)
-            db.execute(
-                update(NewestEventRow).where(NewestEventRow.id == 1).values(hash=sealed["hash"])
-            )
-            db.flush()
-            added = Event.model_validate(row)
+            added, sealed = self._add_event(db, event, _take_turn(db))
         if self._export is not None:
             self._export(sealed)
         return added
+
+    def _add_event(self, db: Session, event: NewEvent, last: Link) -> tuple[Event, dict[str, Any]]:
+        row = EventRow(time=self._clock(), **event.model_dump(mode="json"))
+        sealed = seal(_content(row), last, self._audit_key)
+        row.seq, row.prev, row.hash = sealed["seq"], sealed["prev"], sealed["hash"]
+        db.add(row)
+        db.execute(
+            update(NewestEventRow)
+            .where(NewestEventRow.id == 1)
+            .values(seq=sealed["seq"], hash=sealed["hash"])
+        )
+        db.flush()
+        return Event.model_validate(row), sealed
+
+    def remove_old(self, days: int) -> None:
+        """Remove what is older than this many days.
+
+        First an event says which events go, so that a check of the log can tell this from an
+        attack. Then they go a few at a time, so that no tool call has to wait for long. If that
+        is interrupted, the next time continues.
+        """
+        before = self._clock() - timedelta(days=days)
+        sealed = None
+        with Session(self.engine) as db, db.begin():
+            last = _take_turn(db)
+            keep = db.scalar(
+                select(EventRow.id).where(EventRow.time >= before).order_by(EventRow.id).limit(1)
+            )
+            old = select(EventRow).order_by(EventRow.id.desc()).limit(1)
+            newest_old = db.scalar(old if keep is None else old.where(EventRow.id < keep))
+            if newest_old is not None and newest_old.seq is not None and newest_old.hash:
+                event = _own_event(
+                    ENTRIES_REMOVED,
+                    f"Entries up to {Link(newest_old.seq, newest_old.hash)} are older than "
+                    f"{days} days and were removed.",
+                    tool="(audit log)",
+                )
+                _, sealed = self._add_event(db, event, last)
+            last_id = None if newest_old is None else newest_old.id
+        if sealed is not None and self._export is not None:
+            self._export(sealed)
+        if last_id is not None:
+            oldest = select(EventRow.id).where(EventRow.id <= last_id).order_by(EventRow.id)
+            self._remove(EventRow, oldest)
+        ended = ApprovalRow.status != ApprovalStatus.PENDING.value
+        old_approvals = select(ApprovalRow.id).where(ended, ApprovalRow.created_at < before)
+        self._remove(ApprovalRow, old_approvals)
+        # After the approvals: without its drill, a made-up request would look like a real one.
+        shown = select(ApprovalRow.id)
+        old_drills = select(DrillRow.id).where(
+            DrillRow.state.not_in(_OPEN), DrillRow.ends_at < before, DrillRow.id.not_in(shown)
+        )
+        self._remove(DrillRow, old_drills)
+
+    def _remove(self, table: type[EventRow | ApprovalRow | DrillRow], ids: Select[Any]) -> None:
+        while True:
+            with Session(self.engine) as db, db.begin():
+                some = db.scalars(ids.limit(_REMOVE_AT_ONCE)).all()
+                db.execute(
+                    delete(table)
+                    .where(table.id.in_(some))
+                    .execution_options(synchronize_session=False)
+                )
+            if len(some) < _REMOVE_AT_ONCE:
+                return
 
     def check_newest_event(self) -> None:
         """Notice a wrong key before new events are linked to the old ones."""
@@ -132,12 +200,19 @@ class Store:
             newest = db.get_one(NewestEventRow, 1)
             checkpoints = (Link(newest.seq, newest.hash), *([checkpoint] if checkpoint else []))
             checker = Checker(self._audit_key, checkpoints)
+            # Without a number it would not be checked, so anyone could have written it.
+            cleanups = select(EventRow.reason).where(
+                EventRow.rule == ENTRIES_REMOVED, EventRow.seq.is_not(None)
+            )
+            removed = max(map(_removed_up_to, db.scalars(cleanups)), default=START)
             for row in db.scalars(
                 select(EventRow).order_by(EventRow.id).execution_options(yield_per=1000)
             ):
                 if row.seq is None and checker.last.seq == 0:
                     older += 1
                 else:
+                    if checker.last == START and removed != START and (row.seq or 1) > 1:
+                        checker.start_after(Link((row.seq or 1) - 1, row.prev or ""), removed)
                     checker.add(_sealed(row))
         report = checker.finish()
         if older:
@@ -176,16 +251,29 @@ class Store:
         with Session(self.engine) as db:
             return StopState.model_validate(db.get_one(StopRow, 1))
 
-    def set_stop(self, stopped: bool) -> StopState:
+    def set_stop(self, stopped: bool) -> tuple[StopState, bool]:
+        """Return the state, and whether this changed it."""
         with Session(self.engine) as db, db.begin():
             # Locked, so that a stop and a restart at the same moment happen one after
             # the other and neither answers with the other's result.
             row = db.get_one(StopRow, 1, with_for_update=True)
-            if row.stopped != stopped:  # Pressing stop twice keeps the time of the first.
+            changed = row.stopped != stopped
+            if changed:  # Pressing stop twice keeps the time of the first.
                 row.stopped = stopped
                 row.changed_at = self._clock()
                 db.flush()
-            return StopState.model_validate(row)
+            return StopState.model_validate(row), changed
+
+    def log_stop(self, stopped: bool, by: str | None) -> None:
+        what = "stopped all tool calls" if stopped else "allowed tool calls again"
+        self.add_event(
+            _own_event(
+                STOPPED if stopped else STOP_LIFTED,
+                f"{by or 'A person'} {what}.",
+                tool="(all tools)",
+                action=Action.DENY if stopped else Action.ALLOW,
+            )
+        )
 
     def add_approval(self, new: NewApproval) -> ApprovalState:
         with Session(self.engine) as db, db.begin():
@@ -242,7 +330,7 @@ class Store:
             self._add_drill_details(db, items)
             return items
 
-    def decide(self, approval_id: str, status: ApprovalStatus) -> Approval:
+    def decide(self, approval_id: str, status: ApprovalStatus, by: str | None = None) -> Approval:
         with Session(self.engine) as db, db.begin():
             now = self._expire_old(db)
             if status is ApprovalStatus.APPROVED and self._is_too_soon(db, approval_id, now):
@@ -251,7 +339,13 @@ class Store:
             changed = db.scalars(
                 update(ApprovalRow)
                 .where(ApprovalRow.id == approval_id, _is_pending, ApprovalRow.expires_at > now)
-                .values(status=status.value, decided_at=now, arguments=None, origins=None)
+                .values(
+                    status=status.value,
+                    decided_at=now,
+                    decided_by=by,
+                    arguments=None,
+                    origins=None,
+                )
                 .returning(ApprovalRow.id)
             ).all()
             found = _find(db, approval_id)
@@ -442,6 +536,39 @@ class Store:
         if found is None or found.status is not ApprovalStatus.PENDING:
             return False  # Reported as such by the caller.
         return now < _approve_from(found, _last_decision(db))
+
+
+def _own_event(rule: str, reason: str, *, tool: str, action: Action = Action.ALLOW) -> NewEvent:
+    return NewEvent(
+        session="bufferstop-api",
+        tool=tool,
+        argument_names=[],
+        action=action,
+        rule=rule,
+        reason=reason,
+        session_labels=[],
+    )
+
+
+def _take_turn(db: Session) -> Link:
+    """Make other writers of events wait, and return the newest event."""
+    # An update, because SQLite does not know locks for reading.
+    newest = db.execute(
+        update(NewestEventRow)
+        .where(NewestEventRow.id == 1)
+        .values(seq=NewestEventRow.seq)
+        .returning(NewestEventRow.seq, NewestEventRow.hash)
+    ).one()
+    return Link(newest.seq, newest.hash)
+
+
+def _removed_up_to(reason: str) -> Link:
+    """Read what a clean-up wrote. The check of the log then shows whether it is real."""
+    match = re.match(r"Entries up to (\S+) ", reason)
+    try:
+        return START if match is None else parse_checkpoint(match[1])
+    except ConfigError:
+        return START
 
 
 def _content(row: EventRow) -> dict[str, Any]:

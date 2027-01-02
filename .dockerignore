@@ -1,0 +1,11 @@
+# Only what the Dockerfile copies, so that no token or database gets into an image.
+*
+!LICENSE
+!README.md
+!frontend
+!pyproject.toml
+!src
+!uv.lock
+**/__pycache__
+frontend/node_modules
+src/bufferstop/api/page

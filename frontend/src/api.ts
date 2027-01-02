@@ -44,6 +44,8 @@ export interface Approval {
   created_at: string;
   expires_at: string;
   decided_at: string | null;
+  /** The name of the person who decided, if their token has one. */
+  decided_by: string | null;
   /** The first moment at which it can be approved, or null for no limit. */
   approve_from: string | null;
   /** Set when the request turns out to have been a drill, which is only after it ended. */

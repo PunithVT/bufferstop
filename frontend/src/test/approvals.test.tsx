@@ -237,6 +237,18 @@ test("many pending requests do not push out the recent decisions", async () => {
   expect(shown[2]).toHaveTextContent(/Withdrawn.*Requested/);
 });
 
+test("a recent decision names the person, if the server knows it", async () => {
+  const decided = { status: "approved", decided_at: new Date().toISOString() } as const;
+  server.approvals = [
+    approval("a", { ...decided, decided_by: "ana" }),
+    approval("b", { ...decided }),
+  ];
+  await open();
+  const [second, first] = within(recentList()).getAllByRole("listitem");
+  expect(first).toHaveTextContent("By ana, ");
+  expect(second).not.toHaveTextContent("By ");
+});
+
 test("a 409 that matches the decision does not say it was not used", async () => {
   server.approvals = [approval("a")];
   await open();

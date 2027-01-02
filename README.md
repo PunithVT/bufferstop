@@ -14,7 +14,8 @@ the model, inspects data going in and out, and logs every decision.
 
 > **Status:** early development, not ready for production. The MCP proxy, YAML policy,
 > data-flow rule, human approvals, kill switch, tool lock, sandbox, audit log, and checks for secrets,
-> personal data and prompt injection work today. See the [roadmap](#roadmap).
+> personal data and prompt injection work today. See the [roadmap](#roadmap), and
+> [running it for real](docs/production.md) for what has been tested and what is missing.
 
 ## Try it
 
@@ -340,6 +341,8 @@ Tools marked `require_approval` can wait for a person. You need Node 20.19 or la
 The call waits up to 120 seconds (`--approval-timeout`). If nobody answers, or the API is
 down, it is blocked. Set your agent's own tool timeout higher than this.
 
+To keep the API running, with PostgreSQL and in containers, see [running it for real](docs/production.md).
+
 The gateway token cannot approve anything. Never give the operator token, the `.env` file or
 the database to an agent. An agent that runs as your user and can read your files could take them.
 Arguments are erased once a request is decided or withdrawn, and within a minute after it expires.
@@ -365,6 +368,19 @@ whatever name the gateway gives. You can leave the shared token in `.env` empty.
   that can read another agent's token can use its name.
 - Names have up to 40 lower-case letters, digits and hyphens.
 - [The hook](#cover-claude-codes-own-tools) writes its own log, without a name.
+
+### Several people
+
+Give each person who approves a token of their own in `.env`:
+
+```bash
+BUFFERSTOP_OPERATOR_TOKENS=ana=<token>,ben=<token>
+```
+
+The log and the page then say who approved or denied a call, and the log says who stopped all tools. You
+can leave the shared `BUFFERSTOP_OPERATOR_TOKEN` empty, so that nobody can decide without a name. To take
+away someone's access, remove their token and restart the API. Everyone can decide every request, and all
+share one score for [drills](#approval-drills).
 
 ### Where a value came from
 
@@ -410,7 +426,7 @@ start the API with `--migrate` once.
 - A drill keeps a copy of the request's arguments after the real request is decided, for up to 35
   minutes until it is shown, and then until it is answered or expires.
 - Real requests can look wrong too, so do not treat a strange one as "only a drill". Deny both.
-- The score belongs to the page, not to a person: everyone with the operator token shares it.
+- The score belongs to the page, not to a person: everyone who approves shares it.
 - We have not measured how much drills improve attention.
 
 ## Install without Python
@@ -541,6 +557,17 @@ To notice later if the newest entries are removed, keep this checkpoint elsewher
 
 This shows that a log was changed, but does not prevent it. It does not help against someone who has
 the key or controls the gateway, because they can write false entries.
+
+### Remove old entries
+
+`bufferstop-api` keeps every entry and approval unless you start it with `--keep-days`, such as
+`--keep-days 365`. It then removes what is older at the start and once a day. The least is 31 days.
+
+Each time it first adds an entry, `old_entries_removed`, that says which entries go. `--verify-log`
+uses it to tell a clean-up from an attack, and still finds any other missing entry. With a key, nobody
+else can write such an entry. Copy the entries first if you must keep them for longer.
+
+A log file is never shortened. To start a new one, stop the gateways that use it and move the file away.
 
 ## Send the log to your monitoring system
 
@@ -798,7 +825,7 @@ If a check fails with an error, the request is denied.
 
 ## Tech stack
 
-Planned: LangGraph and Docker Compose. The rest is in use.
+Planned: LangGraph. The rest is in use.
 
 | Area | Choice | Why |
 | --- | --- | --- |
@@ -812,7 +839,7 @@ Planned: LangGraph and Docker Compose. The rest is in use.
 | Injection detection | Rules, then a 130 KB linear model | Finds more than rules alone; no extra packages, about 0.5 ms for 2 KB of text |
 | Demo agent | LangGraph | A realistic agent to attack and protect |
 | Tests and quality | pytest, Ruff, mypy, GitHub Actions | Tests, linting and types checked on every push |
-| Packaging | PyInstaller, Docker Compose | One folder to install; the full demo with one command |
+| Packaging | PyInstaller, Docker Compose | One folder to install; the approval API and its database with one command |
 
 Redis is left out until there is a clear need.
 
@@ -838,6 +865,7 @@ bufferstop/
 │   ├── sandbox.py         # Limits what a tool server can reach
 │   ├── transport.py       # Connections over stdio and HTTP
 │   └── api/               # FastAPI service, database and its Alembic migrations
+├── Dockerfile, compose.yaml  # The approval API with PostgreSQL
 ├── binary/                # Builds the program that needs no Python
 ├── frontend/              # React page for approvals and activity
 ├── policies/default.yaml  # Policy for the demo tools
@@ -847,8 +875,6 @@ bufferstop/
 ├── site/                  # Landing page (plain HTML, CSS and JavaScript)
 └── docs/research.md       # Similar projects and trends
 ```
-
-Planned: Docker files.
 
 ## Roadmap
 

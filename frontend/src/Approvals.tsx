@@ -78,6 +78,11 @@ export function Approvals(props: ApprovalsState) {
                   )}
                   <span className="muted">
                     {item.status === "withdrawn" && "Requested "}
+                    {item.decided_by !== null && (
+                      <>
+                        By <ServerText text={item.decided_by} />,{" "}
+                      </>
+                    )}
                     <time dateTime={endTime(item)}>{formatTime(endTime(item))}</time>,{" "}
                     <Caller agent={item.agent} session={item.session} />
                   </span>

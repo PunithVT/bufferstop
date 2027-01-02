@@ -1,0 +1,42 @@
+# The approval API with PostgreSQL. See docs/production.md.
+#   docker compose up --build --detach --wait
+services:
+  api:
+    build: .
+    command: ["--migrate", "--keep-days", "365"]
+    environment:
+      BUFFERSTOP_GATEWAY_TOKEN: ${BUFFERSTOP_GATEWAY_TOKEN-}
+      BUFFERSTOP_GATEWAY_TOKENS: ${BUFFERSTOP_GATEWAY_TOKENS-}
+      BUFFERSTOP_OPERATOR_TOKEN: ${BUFFERSTOP_OPERATOR_TOKEN-}
+      BUFFERSTOP_OPERATOR_TOKENS: ${BUFFERSTOP_OPERATOR_TOKENS-}
+      BUFFERSTOP_AUDIT_KEY: ${BUFFERSTOP_AUDIT_KEY:?set it in .env}
+      BUFFERSTOP_DRILL_EVERY: ${BUFFERSTOP_DRILL_EVERY-}
+      BUFFERSTOP_DATABASE_URL: postgresql://bufferstop:${BUFFERSTOP_DATABASE_PASSWORD:?set it in .env, with letters and digits only}@database:5432/bufferstop
+    # Only this machine. Put a proxy with HTTPS in front to reach it from others.
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      database: {condition: service_healthy}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: &logging
+      driver: json-file
+      options: {max-size: 10m, max-file: "5"}
+  database:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: bufferstop
+      POSTGRES_DB: bufferstop
+      POSTGRES_PASSWORD: ${BUFFERSTOP_DATABASE_PASSWORD:?set it in .env, with letters and digits only}
+    volumes: ["database:/var/lib/postgresql/data"]
+    healthcheck:
+      test: [CMD, pg_isready, --username, bufferstop]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+    logging: *logging
+volumes:
+  database:

@@ -26,7 +26,7 @@ from mcp.types import (
 )
 
 from bufferstop.agent import codex, copilot
-from bufferstop.approval import ApprovalError, ApprovalStatus, Approver
+from bufferstop.approval import Answer, ApprovalError, ApprovalStatus, Approver
 from bufferstop.audit import AuditLog
 from bufferstop.finish import finish
 from bufferstop.models import Action, Decision, Label, ToolCall
@@ -392,7 +392,7 @@ async def _authorize(
             return f"Approval required: {decision.reason}"
         try:
             seen_in = [] if origins is None else origins.trace(call.arguments, number)
-            answer = _ANSWERS[await approver.ask(call, decision, seen_in)]
+            answer = _answer(await approver.ask(call, decision, seen_in))
         except ApprovalError as exc:
             answer = Decision(action=Action.DENY, rule="approval_failed", reason=str(exc))
         except asyncio.CancelledError:
@@ -446,6 +446,15 @@ async def _is_stopped(switches: Sequence[StopSwitch]) -> bool:
         if await switch.is_stopped():
             return True
     return False
+
+
+def _answer(given: Answer) -> Decision:
+    decision = _ANSWERS[given.status]
+    if given.by is None or given.status is ApprovalStatus.EXPIRED:
+        return decision
+    return decision.model_copy(
+        update={"reason": decision.reason.replace("a person", f"{given.by} (a person)")}
+    )
 
 
 def _apply_answer(asked: Decision, answer: Decision, current: Decision) -> Decision:
