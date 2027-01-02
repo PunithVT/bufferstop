@@ -296,6 +296,11 @@ class PolicyEngine:
     def injection(self) -> InjectionRule:
         return self._policy.detection.injection
 
+    def call_timeout(self, tool: str) -> int:
+        """How many seconds the tool server may take for a call."""
+        rule = self._policy.tools.get(tool)
+        return (rule.call_timeout if rule is not None else None) or self._policy.call_timeout
+
     def result_size(self, tool: str) -> ResultSize:
         """The limits for a result of this tool."""
         rule = self._policy.tools.get(tool)

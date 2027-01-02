@@ -26,7 +26,7 @@ from bufferstop.policy import Policy, PolicyEngine
 from bufferstop.proxy import create_proxy
 from bufferstop.proxy.tool_lock import ToolLock, ToolLockError, describe, load_lock, save_lock
 from bufferstop.stop import ApiStop, StopFile
-from bufferstop.transport import HttpUpstream
+from bufferstop.transport import ReconnectingUpstream
 
 POLICY = {"version": 1, "tools": {name: {"action": "allow"} for name in ("read", "write")}}
 AS_OPERATOR = {"Authorization": f"Bearer {OPERATOR}"}
@@ -605,7 +605,7 @@ def test_one_failed_call_does_not_end_the_others() -> None:
 
     async def go() -> None:
         async with anyio.create_task_group() as tasks:
-            upstream = HttpUpstream(connect, tasks)
+            upstream = ReconnectingUpstream(connect, tasks)
             async with upstream.session() as slow:
                 with pytest.raises(ConnectionClosedError):
                     async with upstream.session() as cut:
