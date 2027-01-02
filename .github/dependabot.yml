@@ -1,0 +1,10 @@
+# The workflows name each action by its commit, so somebody has to move them on.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

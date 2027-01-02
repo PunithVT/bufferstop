@@ -66,7 +66,7 @@ def test_parallel_events_form_one_chain(store: Store) -> None:
         ("UPDATE events SET hash = NULL WHERE seq = 2", "entry 2 was changed"),
         ("UPDATE events SET seq = NULL WHERE seq = 2", "entry 2 was changed"),
         ("UPDATE events SET seq = NULL WHERE seq = 1", "entry 1 is missing"),
-        ("UPDATE events SET id = 99 WHERE seq = 2", "entry 2 is missing"),
+        ("UPDATE events SET id = id + 1000 WHERE seq = 2", "entry 2 is missing"),
         ("DELETE FROM events WHERE seq = 2", "entry 2 is missing"),
         ("DELETE FROM events WHERE seq = 3", "ends at entry 2, but it had 3"),
         ("DELETE FROM events", "ends at entry 0, but it had 3"),
