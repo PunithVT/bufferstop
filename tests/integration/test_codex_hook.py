@@ -89,8 +89,7 @@ def test_patches_to_important_files_are_denied(agent: Codex) -> None:
 
 
 def test_codex_settings_run_the_hook(tmp_path: Path) -> None:
-    """Through the shell of the system, as Codex does. It runs the call if that fails."""
-    folder = tmp_path / "with space & more"
+    folder = tmp_path / "it's a folder"
     folder.mkdir()
     program = Path(sys.executable).with_name("bufferstop-hook")
     command = [program, "--agent", "codex", "--policy", POLICY, "--memory", folder, "--settings"]
@@ -100,8 +99,9 @@ def test_codex_settings_run_the_hook(tmp_path: Path) -> None:
     event = {"hook_event_name": "PreToolUse", "session_id": "without-a-record"}
     event |= {"tool_name": "Bash", "tool_input": {"command": "git push"}, "tool_use_id": "c1"}
     line = hooks["PreToolUse"][0]["hooks"][0]["command"]
-    answer = subprocess.run(  # noqa: S602
-        line, shell=True, input=json.dumps(event), capture_output=True, text=True, timeout=30
+    shell = ["powershell", "-NoProfile", "-Command"] if sys.platform == "win32" else ["sh", "-c"]
+    answer = subprocess.run(  # noqa: S603
+        [*shell, line], input=json.dumps(event), capture_output=True, text=True, timeout=30
     )
     assert '"permissionDecision": "deny"' in answer.stdout, answer.stderr
 
