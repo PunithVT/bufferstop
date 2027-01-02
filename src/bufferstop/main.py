@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import logging
 import os
+import signal
 import sys
 from collections.abc import Coroutine
 from importlib.metadata import version
@@ -353,7 +354,7 @@ async def _serve(
         switches = (*switches, StopFile(args.stop_file))
     found = [split_name(name, servers) for name, tool in policy.tools.items() if tool.may_ask]
     asking = {server[0] for server in found if server is not None}
-    async with connect_servers(servers, asking) as upstream:
+    async with connect_servers(servers, asking, policy.longest_call) as upstream:
         proxy = create_proxy(
             upstream,
             PolicyEngine(policy),
@@ -397,6 +398,14 @@ async def _serve_with_api(
         await _serve(args, policy, servers, lock, audit, approver, (ApiStop(client),))
     finally:
         await client.close()
+
+
+async def _until_terminated(work: Coroutine[Any, Any, None]) -> None:
+    """Treat a request to stop like Ctrl+C, so that tool servers and the log are closed properly."""
+    task = asyncio.current_task()
+    if sys.platform != "win32" and task is not None:
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
+    await work
 
 
 def _run_once(work: Coroutine[Any, Any, None]) -> int:
@@ -460,9 +469,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     problem = ""
     try:
-        asyncio.run(run)
+        asyncio.run(_until_terminated(run))
     except* KeyboardInterrupt:
         return_code = 130
+    except* asyncio.CancelledError:
+        return_code = 143  # What a shell reports for a program that was told to stop.
     except* OSError as failed:
         return_code, problem = 2, str(_first(failed))
     except* (UpstreamError, MCPError, httpx2.HTTPError) as failed:

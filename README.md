@@ -184,7 +184,7 @@ uv run bufferstop --policy policy.yaml --servers servers.yaml --sign-in ~/.buffe
   them. One `--tools-lock`, `--stop-file` and audit log cover them all.
 - Each server gets only the environment variables listed under its own `env`.
 - Every server must answer at the start. If one fails later, its tools are missing until it works
-  again and the others carry on. A server started with a command needs a restart of the gateway.
+  again and the others carry on. See [when a tool server fails](#when-a-tool-server-fails).
 - Relative paths start from the folder where you run the gateway.
 - A sandboxed server must not be able to change the files that start another one. Bufferstop checks
   the program and script files named in the other commands, but not everything those programs load.
@@ -682,6 +682,28 @@ is then asked; without `--api-url` the call is blocked. Change it with `detectio
 
 **This is a best effort.** Names, addresses, encoded or split values, images and files are not
 checked, and some harmless text will match. The data-flow rule does not depend on it.
+
+## When a tool server fails
+
+- **It crashes or forgets the session:** the call fails, and the next call starts the server or connects
+  again. The failed call is not repeated, because it may have had an effect. The session keeps its
+  `untrusted` and `private` marks, so a server cannot clear them by crashing.
+- **It does not answer:** after 10 minutes the call is given up, and the agent is told that it may
+  still have taken effect. Time that a person needs to answer a [question](#questions-from-a-tool-server)
+  does not count. Change the limit for all tools, or for one, in seconds:
+
+  ```yaml
+  call_timeout: 120
+  tools:
+    run_tests:
+      action: allow
+      call_timeout: 3600   # At most 86400, one day.
+  ```
+
+  The server itself is not stopped. If it hangs for good, every later call waits for the limit too,
+  until you restart the gateway.
+- **You stop the gateway** with Ctrl+C or `SIGTERM`: it ends the servers it started, also those that
+  ignore the request.
 
 ## Oversized results
 
