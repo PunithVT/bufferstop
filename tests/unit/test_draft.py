@@ -9,7 +9,7 @@ from mcp.types import Tool, ToolAnnotations
 from bufferstop.models import Action, Label
 from bufferstop.policy import Policy, PolicyError
 from bufferstop.policy.draft import draft_policy
-from bufferstop.policy.known import known_server
+from bufferstop.policy.known import known_server, known_url
 
 U, P, E, D = Label.UNTRUSTED, Label.PRIVATE, Label.EXTERNAL, Label.DESTRUCTIVE
 
@@ -299,3 +299,29 @@ def test_a_switch_is_not_an_address() -> None:
     schema = {"type": "object", "properties": {"include_links": {"type": "boolean"}}}
     rules = draft(Tool(name="get_thread", input_schema=schema)).tools
     assert rules["get_thread"].labels == {U, P}
+
+
+def test_a_public_hosted_server_can_be_searched_and_read() -> None:
+    known = known_url("https://learn.microsoft.com/api/mcp", signed_in=False)
+    assert known is not None
+    tools = [tool("microsoft_docs_search", "query"), tool("microsoft_docs_fetch", "url")]
+    rules = Policy.model_validate(yaml.safe_load(draft_policy(tools, (), {"": known}))).tools
+    assert all(rule.action is Action.ALLOW for rule in rules.values())
+    # Without `private`, the first search does not block opening a page.
+    assert all(rule.labels == {U, E} for rule in rules.values())
+
+
+@pytest.mark.parametrize(
+    ("url", "signed_in"),
+    [
+        ("https://mcp.context7.com/mcp", True),
+        ("http://mcp.context7.com/mcp", False),
+        ("https://mcp.context7.com/mcp/other", False),
+        ("https://mcp.context7.com/mcp?key=x", False),
+        ("https://mcp.context7.com.example.org/mcp", False),
+        ("https://user@mcp.context7.com/mcp", False),
+    ],
+)
+def test_other_addresses_and_accounts_are_not_known(url: str, signed_in: bool) -> None:
+    assert known_url(url, signed_in=signed_in) is None
+    assert known_url("https://mcp.context7.com/mcp/", signed_in=False) is not None

@@ -24,7 +24,7 @@ from bufferstop.audit.export import Exporter, read_headers
 from bufferstop.audit.file import verify_file
 from bufferstop.policy import Policy, PolicyEngine, PolicyError, load_policy
 from bufferstop.policy.draft import draft_policy
-from bufferstop.policy.known import known_server
+from bufferstop.policy.known import known_server, known_url
 from bufferstop.proxy import create_proxy
 from bufferstop.proxy.results import check_description
 from bufferstop.proxy.tool_lock import ToolLock, ToolLockError, load_lock, save_lock
@@ -311,7 +311,14 @@ async def _sign_in(servers: Servers) -> None:
 
 async def _draft_policy(path: Path, servers: Servers) -> None:
     tools = await _list_tools(servers)
-    known = {name: known_server(server.command, server.env) for name, server in servers.items()}
+    known = {
+        name: known_server(server.command, server.env)
+        if server.url is None
+        else known_url(
+            server.url, signed_in=server.token_env is not None or server.sign_in is not None
+        )
+        for name, server in servers.items()
+    }
     text = draft_policy(tools, servers, {name: it for name, it in known.items() if it is not None})
     try:
         with path.open("x", encoding="utf-8") as file:
