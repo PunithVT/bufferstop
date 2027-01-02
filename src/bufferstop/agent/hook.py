@@ -230,7 +230,10 @@ def _say(decision: str, reason: str) -> dict[str, Any]:
 
 
 def _codex_settings(command: list[str]) -> dict[str, Any]:
-    hook = {"type": "command", "command": shlex.join(command), "timeout": _TIMEOUT}
+    # Codex uses PowerShell on Windows.
+    quoted = (word.replace("'", "''") for word in command)
+    line = "& '" + "' '".join(quoted) + "'" if sys.platform == "win32" else shlex.join(command)
+    hook = {"type": "command", "command": line, "timeout": _TIMEOUT, "onFailure": "block"}
     return {"hooks": {name: [{"hooks": [hook]}] for name in codex.EVENTS}}
 
 

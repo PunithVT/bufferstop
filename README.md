@@ -268,9 +268,11 @@ bufferstop-hook --agent codex --policy policy.yaml --memory ~/.bufferstop --gate
 - Codex does not tell hooks about web searches. The hook looks for them in the file where Codex
   records the session. OpenAI may change that format. If the file is missing or not understood, the
   session counts as `untrusted`.
-- If the hook crashes or takes longer than 30 seconds, Codex runs the call. Calls through the gateway
-  are still blocked then. Keep Codex's own sandbox on, which turns the network off for commands.
-- Tried with Codex 0.180 on Linux, with a scripted model. Not tried on Windows.
+- If the hook crashes or takes longer than 30 seconds, Codex blocks the call. An older Codex may run it
+  instead. Keep Codex's own sandbox on, which turns the network off for commands.
+- Tried with Codex 0.180 on Linux and Windows, with a scripted model.
+- **On Windows, print the settings again if you made them with version 0.1.0.** Those never start the
+  hook, so Codex runs every call unchecked.
 
 ### GitHub Copilot
 
@@ -292,7 +294,7 @@ bufferstop-hook --agent copilot --policy policy.yaml --memory ~/.bufferstop --ga
 - If the hook takes longer than 30 seconds, Copilot goes on without it. A project can also turn your
   hooks off with `disableAllHooks` in `.github/copilot/settings.json`. Calls through the gateway are
   still blocked then.
-- Tried with Copilot CLI 1.0.129 on Linux, with a scripted model. Not tried on Windows or in VS Code.
+- Tried with Copilot CLI 1.0.129 on Linux and Windows, with a scripted model. Not tried in VS Code.
 
 **This is a guardrail, not a wall.** The hook guesses from the words in a command. It does not notice
 a script or a local server that the agent wrote earlier and that uses the network, and an agent that runs as you could
