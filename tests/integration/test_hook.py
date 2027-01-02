@@ -331,3 +331,15 @@ def test_the_settings_keep_watching(tmp_path: Path) -> None:
     done = Agent(tmp_path, POLICY, "--watch", "--settings").run("")
     assert "--watch" in done.stdout
     assert "watch only" in done.stderr
+
+
+@pytest.mark.parametrize("options", [(), ("--watch",), ("--agent", "codex")])
+def test_a_person_can_see_that_the_hook_runs(tmp_path: Path, options: tuple[str, ...]) -> None:
+    agent = Agent(tmp_path, POLICY, *options)
+    agent.start()
+    call = {"tool_name": "Bash", "tool_input": {"command": "echo bufferstop-check"}}
+    answer = agent.send("PreToolUse", **call, tool_use_id="toolu_1")
+    assert answer["permissionDecision"] == "deny"
+    assert "The hook is running" in answer["permissionDecisionReason"]
+    assert ("only watches" in answer["permissionDecisionReason"]) == ("--watch" in options)
+    assert agent.before("Bash", command="echo bufferstop-check; ls") == ""

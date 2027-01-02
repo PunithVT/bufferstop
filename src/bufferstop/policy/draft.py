@@ -29,13 +29,13 @@ _SEND = frozenset(
     "message invite webhook dm sms call".split()
 )
 _CHANGE = frozenset(
-    "write edit create add update delete remove drop set move rename copy insert upsert append "
-    "replace patch put merge fork commit checkout reset close cancel archive assign approve reject "
-    "refund pay transfer buy order book schedule install uninstall enable disable start stop "
-    "restart deploy clear purge save modify change fill click press type drag select".split()
+    "write edit create import add update delete remove drop set move rename copy insert upsert "
+    "append replace patch put merge fork commit checkout reset close cancel archive assign approve "
+    "reject refund pay transfer buy order book schedule install uninstall enable disable start "
+    "stop restart deploy clear purge save modify change fill click press type drag select".split()
 )
 _RUN = frozenset("run execute exec eval evaluate shell bash terminal sql python".split())
-# Straight after a word like "get", these name a thing and not what is done.
+# After a word like "get", these name a thing and not what is done.
 _ALSO_NOUNS = frozenset(
     "email mail post share tweet reply comment message invite webhook sms call commit fork patch "
     "order book schedule install deploy copy type".split()
@@ -49,7 +49,14 @@ _OWN = frozenset(
     "customer client account contact balance payment invoice salary employee patient user profile "
     "config setting credential secret password env environment".split()
 )
-_HARMLESS = frozenset("time date timezone clock ping version calculate calculator current".split())
+# After these, a name may say a second thing that the tool does.
+_JOINS = frozenset("and or then".split())
+_HARMLESS = frozenset(
+    "ago time date timezone clock ping version calculate calculator current".split()
+)
+# These say "web" only if the tool takes an address. Otherwise it may be a file in an account.
+_MAYBE_WEB = frozenset({"download", "online", "url"})
+_KEYS = frozenset({"id", "ids", "key"})
 _ADDRESSES = frozenset("url uri link href endpoint webhook host domain".split())
 _FILES = frozenset("attachment file filename filepath path".split())
 _RECIPIENTS = frozenset("to cc bcc recipient recipients channel".split())
@@ -144,13 +151,18 @@ def _guess(tool: Tool, servers: Container[str]) -> tuple[Action, set[Label], lis
     verbs, words = _verbs(own_name), _words(tool.name)
     arguments = set()
     properties = tool.input_schema.get("properties")
-    for name in properties if isinstance(properties, dict) else ():
+    for name, schema in properties.items() if isinstance(properties, dict) else ():
+        if isinstance(schema, dict) and schema.get("type") == "boolean":
+            continue  # Such as "include_links", which is no address.
         arguments |= {"to"} if name == "to" else _words(name) - {"to"}
     hints = tool.annotations
 
     reads, sends = bool(verbs & _READ), bool(verbs & _SEND)
     changes, runs = bool(verbs & _CHANGE), bool(verbs & _RUN)
-    web = bool(words & _WEB or arguments & _ADDRESSES)
+    address = bool(arguments & _ADDRESSES)
+    public = bool(words & (_WEB if address else _WEB - _MAYBE_WEB))
+    # Without an address or a key, it stays open where a download comes from.
+    web = public or address or bool(words & _MAYBE_WEB and not arguments & _KEYS)
     labels: set[Label] = set()
     remarks: list[str] = []
     own_words = _words(own_name)
@@ -166,22 +178,30 @@ def _guess(tool: Tool, servers: Container[str]) -> tuple[Action, set[Label], lis
     else:
         if reads:
             labels |= {Label.UNTRUSTED, Label.PRIVATE}
-            if words & _WEB:
+            if public:
                 labels.discard(Label.PRIVATE)
             elif words & _OWN:
                 labels.discard(Label.UNTRUSTED)
         if sends:
             labels.add(Label.EXTERNAL)
-            if "upload" in verbs or arguments & _FILES:
-                labels.add(Label.PRIVATE)  # The file leaves in the same call.
+            if "upload" in verbs:
+                labels.add(Label.PRIVATE)
         if changes:
             labels |= {Label.DESTRUCTIVE, Label.EXTERNAL}
     if web:
         labels |= {Label.UNTRUSTED, Label.EXTERNAL}  # An address can carry data out.
+    if reads and not (sends or changes or runs):
+        arguments.discard("channel")  # The one that is read.
     if arguments & _RECIPIENTS:
         labels.add(Label.EXTERNAL)
     if hints is not None and hints.open_world_hint:
-        labels |= {Label.UNTRUSTED, Label.EXTERNAL}
+        labels.add(Label.UNTRUSTED)
+        # Servers say this of every tool that uses an online service. Reading there sends nothing
+        # out, and as `external` it would be blocked after the first message that it reads.
+        if labels != {Label.UNTRUSTED, Label.PRIVATE} or not hints.read_only_hint:
+            labels.add(Label.EXTERNAL)
+    if Label.EXTERNAL in labels and not reads and arguments & _FILES:
+        labels.add(Label.PRIVATE)  # The file leaves in the same call.
     if hints is not None and hints.destructive_hint and not hints.read_only_hint:
         labels.add(Label.DESTRUCTIVE)
 
@@ -207,12 +227,14 @@ def _split(name: str) -> list[str]:
 
 def _verbs(name: str) -> set[str]:
     """The words that can say what a tool does, so "get_commit" does not commit."""
-    words = _split(name)
-    return {
-        word
-        for before, word in zip(["", *words], words, strict=False)
-        if not (before in _READ and word in _ALSO_NOUNS)
-    }
+    found = set()
+    after_read = False
+    for word in _split(name):
+        if not (after_read and word in _ALSO_NOUNS):
+            found.add(word)
+        # To open something can also be to create it.
+        after_read = word in _READ - {"open"} or (after_read and word not in _JOINS)
+    return found
 
 
 def _words(name: str) -> set[str]:

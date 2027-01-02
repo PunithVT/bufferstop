@@ -10,8 +10,9 @@ import re
 _FOLDERS = "agent-memory|agents|commands|hooks|output-styles|rules|skills"
 # CLAUDE.md, AGENTS.md, .claude/rules/..., ~/.claude/projects/<name>/memory/...
 _NOTES = (
-    r"(?:(?:CLAUDE(?:\.local)?|AGENTS(?:\.override)?)\.md"
+    r"(?:(?:CLAUDE(?:\.local)?|AGENTS(?:\.override)?|GEMINI|copilot-instructions)\.md"
     r"|\.codex[\\/](?:agents|memories|prompts|rules|skills)[\\/][^\s\"';&|]+"
+    r"|\.(?:copilot|github)[\\/](?:agents|hooks|instructions|prompts|skills)[\\/][^\s\"';&|]+"
     r"|\.agents[\\/]skills[\\/][^\s\"';&|]+"
     rf"|\.claude[\\/](?:{_FOLDERS}|projects[\\/][^\\/\s]+[\\/]memory)[\\/][^\s\"';&|]+)"
 )

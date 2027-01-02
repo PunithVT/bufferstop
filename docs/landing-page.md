@@ -19,6 +19,7 @@ MCP tools. It does not rely on spotting every attack. It blocks the dangerous ac
 | `index.html` | bufferstop mcp, open-source MCP security gateway |
 | `lethal-trifecta.html` | lethal trifecta MCP, stop AI agent data exfiltration |
 | `secure-mcp-server.html` | how to secure an MCP server, MCP gateway setup |
+| `claude-code-prompt-injection.html` | Claude Code prompt injection, Claude Code hook data exfiltration |
 
 Each page has its own title, description and canonical address, and is listed in `sitemap.xml`.
 A test checks this. Add a page only when it answers a real question; thin pages do harm.

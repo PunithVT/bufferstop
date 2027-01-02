@@ -1,13 +1,16 @@
 # Bufferstop
 
-An open-source MCP security gateway that sits between AI agents and their tools.
+An open-source MCP security gateway that sits between AI agents and their tools. It blocks data
+theft by prompt injection, even when the attack is not detected. Hooks extend it to the built-in
+tools of Claude Code, Codex and GitHub Copilot CLI.
 
 Bufferstop assumes the model can be tricked. It enforces permissions outside
 the model, inspects data going in and out, and logs every decision.
 
 [Website](https://punithvt.github.io/bufferstop/) ·
 [The lethal trifecta, and how to stop it](https://punithvt.github.io/bufferstop/lethal-trifecta.html) ·
-[Protect your MCP server](https://punithvt.github.io/bufferstop/secure-mcp-server.html)
+[Protect your MCP server](https://punithvt.github.io/bufferstop/secure-mcp-server.html) ·
+[Protect Claude Code](https://punithvt.github.io/bufferstop/claude-code-prompt-injection.html)
 
 > **Status:** early development, not ready for production. The MCP proxy, YAML policy,
 > data-flow rule, human approvals, kill switch, tool lock, sandbox, audit log, and checks for secrets,
@@ -48,8 +51,8 @@ Review the file, above all the lines marked `CHECK`. The labels are guesses from
 tools and their arguments. Where a name leaves doubt the draft is strict, so expect to loosen it. A
 server can choose misleading names, so a draft is no proof that a tool is harmless.
 
-Five widely used servers get labels that were chosen by reading what their tools do. Bufferstop goes by
-the command you type, not by what the server says:
+Nine widely used servers get labels that were chosen by reading what their tools do. Bufferstop goes by
+the command or address you type, not by what the server says:
 
 | Command | What the draft allows |
 | --- | --- |
@@ -58,6 +61,17 @@ the command you type, not by what the server says:
 | `npx @upstash/context7-mcp` | Looking up documentation, without an API key |
 | `npx @notionhq/notion-mcp-server` | Reading. Every change needs approval |
 | `npx @modelcontextprotocol/server-filesystem` | Reading. Changing a file needs approval |
+| `uvx mcp-atlassian` | Reading Jira and Confluence. Every change needs approval |
+| `uvx mcp-server-git` | Reading, staging and new branches. Commits, merges and checkouts need approval |
+| `uvx duckduckgo-mcp-server` | Searching the web and opening pages |
+| `uvx awslabs.aws-documentation-mcp-server` | Searching and reading the documentation |
+| `--url` with a public documentation server (below) | Searching and reading |
+
+The hosted servers it knows are `https://learn.microsoft.com/api/mcp`,
+`https://knowledge-mcp.global.api.aws`, `https://docs.mcp.cloudflare.com/mcp`,
+`https://mcp.context7.com/mcp`, `https://mcp.deepwiki.com/mcp` and `https://mcp.grep.app`, if you use
+them without a token or sign-in. What the agent asks goes to the company that runs the server, so
+these tools are blocked once the session has handled both private data and untrusted content.
 
 Without `--isolated`, a browser may be signed in to your accounts, so the draft stays strict. Without
 `--no-file-navigations`, Chrome DevTools also opens files on your computer.
@@ -204,6 +218,10 @@ shares one memory with the gateway:
    Use `uv run` before both commands in a source checkout, and `bufferstop hook` with the [download](#install-without-python).
    Without a gateway, leave `--gateway` out. The hook then covers Claude Code's own tools alone.
 
+3. Start a new session, and ask the agent to run `echo bufferstop-check`. The hook always blocks this
+   command and says that it is running. If the command prints its text, the hook does not run, and
+   nothing is protected. This works in Codex and Copilot too.
+
 To see first how often it would ask, add `--watch` to the second command, work as usual, and read the
 report:
 
@@ -237,7 +255,8 @@ agent_tools:
 - A call that seems to send a secret out is asked about in every session, and so is a change to
   Bufferstop's or Claude Code's settings.
 - After untrusted content, it asks before the agent changes files that later sessions follow:
-  `CLAUDE.md`, `AGENTS.md`, the agent's own memory, and rules, skills and the like in `.claude`.
+  `CLAUDE.md`, `AGENTS.md`, `copilot-instructions.md`, the agent's own memory, and rules, skills and the
+  like in folders such as `.claude` and `.github`.
   Otherwise an attack on a web page could come back in a session that never saw the page.
 - Instructions found in a file or a command's output make the session untrusted.
 - `--stop-file` works for the hook too. Decisions are logged in `hook-audit.jsonl` in the memory folder.
@@ -260,9 +279,39 @@ bufferstop-hook --agent codex --policy policy.yaml --memory ~/.bufferstop --gate
 - Codex does not tell hooks about web searches. The hook looks for them in the file where Codex
   records the session. OpenAI may change that format. If the file is missing or not understood, the
   session counts as `untrusted`.
-- If the hook crashes or takes longer than 30 seconds, Codex runs the call. Calls through the gateway
-  are still blocked then. Keep Codex's own sandbox on, which turns the network off for commands.
-- Tried with Codex 0.180 on Linux, with a scripted model. Not tried on Windows.
+- If the hook crashes or takes longer than 30 seconds, Codex blocks the call. An older Codex may run it
+  instead. Keep Codex's own sandbox on, which turns the network off for commands.
+- Tried with Codex 0.180 on Linux and Windows, with a scripted model.
+- **On Windows, print the settings again if you made them with version 0.1.0.** Those never start the
+  hook, so Codex runs every call unchecked.
+
+### GitHub Copilot
+
+The hook works for Copilot CLI too. Add the gateway, then save the hook's settings as a file of their
+own in `~/.copilot/hooks`:
+
+```bash
+copilot mcp add safe -- bufferstop --policy /path/to/policy.yaml --memory ~/.bufferstop -- your-server-command
+mkdir -p ~/.copilot/hooks
+bufferstop-hook --agent copilot --policy policy.yaml --memory ~/.bufferstop --gateway safe --settings > ~/.copilot/hooks/bufferstop.json
+```
+
+- It asks you, even when Copilot may use all tools without asking. With `copilot -p` and in autopilot,
+  nobody can answer, so Copilot refuses the call.
+- A subagent shares one record with the session that started it.
+- Copilot names a server's tools `server-tool`. Do not give another server a name that starts with the
+  gateway's name and a hyphen, such as `safe-two`: the hook would leave its tools to the gateway. In
+  `labels`, name each tool in full, such as `tickets-search`.
+- If the hook takes longer than 30 seconds, Copilot goes on without it. A project can also turn your
+  hooks off with `disableAllHooks` in `.github/copilot/settings.json`. Calls through the gateway are
+  still blocked then.
+- Copilot also runs the hooks in `.claude/settings.json` of a project that you trust. The settings for
+  Claude Code work there too.
+- VS Code uses the same hooks if you pick **Copilot** as the session target, as its
+  [documentation](https://code.visualstudio.com/docs/agent-customization/hooks) says. Do not rely on
+  the hook with the target **Local**, which is being removed: its tools have other names, so the
+  hook cannot tell which files they change.
+- Tried with Copilot CLI 1.0.129 on Linux and Windows, with a scripted model. Not tried in VS Code.
 
 **This is a guardrail, not a wall.** The hook guesses from the words in a command. It does not notice
 a script or a local server that the agent wrote earlier and that uses the network, and an agent that runs as you could
@@ -758,7 +807,7 @@ bufferstop/
 │   ├── proxy/             # MCP proxy and tool lock
 │   ├── detectors/         # Secrets, personal data and prompt injection
 │   ├── audit/             # Audit log, to a file or the API, the check for changes and monitoring
-│   ├── agent/             # Hook for the tools built into Claude Code and Codex
+│   ├── agent/             # Hook for the tools built into coding agents
 │   ├── shared.py          # Session memory that the hook and the gateway share
 │   ├── approval.py        # Waits for a person's decision
 │   ├── stop.py            # Kill switch
@@ -795,7 +844,7 @@ Planned: Docker files.
 - **5b. WebSocket: left out.** It is not a standard MCP transport, and version 2 of the MCP Python SDK removed it
 - [x] **5c. Several tool servers** behind one gateway, sharing one session
 - [x] **5d. Easier start:** a drafted policy and a watch-only mode
-- [x] **5e. Claude Code and Codex hook:** covers their own web, file and shell tools
+- [x] **5e. Hook for Claude Code, Codex and GitHub Copilot:** covers their own web, file and shell tools
 - [x] **5f. Tamper-evident log:** linked entries and a command that checks them
 - [x] **5g. Monitoring:** log entries as OpenTelemetry logs
 - [x] **5h. Named agents:** which agent made a call, with a token for each

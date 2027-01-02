@@ -1,4 +1,4 @@
-"""What the tools that are built into Claude Code do."""
+"""What the tools that are built into a coding agent do."""
 
 import re
 from typing import Any
@@ -69,6 +69,25 @@ _KNOWN: dict[str, frozenset[Label]] = {
             "send_input",
             "update_goal",
             "update_plan",
+        ),
+        _NOTHING,
+    ),
+    # GitHub Copilot, which gives most of its tools the names that Claude Code uses.
+    **dict.fromkeys(("lexical_code_search", "semantic_code_search"), frozenset({Label.UNTRUSTED})),
+    # Earlier sessions may have read web pages.
+    "session_store_sql": frozenset({Label.UNTRUSTED, Label.PRIVATE}),
+    "read_bash": _PRIVATE,
+    **dict.fromkeys(
+        (
+            "fetch_copilot_cli_documentation",
+            "list_agents",
+            "list_bash",
+            "read_agent",
+            "skill",
+            "sql",
+            "stop_bash",
+            "tool_search_tool",
+            "write_agent",
         ),
         _NOTHING,
     ),
