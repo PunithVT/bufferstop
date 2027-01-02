@@ -211,6 +211,10 @@ shares one memory with the gateway:
    Use `uv run` before both commands in a source checkout, and `bufferstop hook` with the single file.
    Without a gateway, leave `--gateway` out. The hook then covers Claude Code's own tools alone.
 
+3. Start a new session, and ask the agent to run `echo bufferstop-check`. The hook always blocks this
+   command and says that it is running. If the command prints its text, the hook does not run, and
+   nothing is protected. This works in Codex and Copilot too.
+
 To see first how often it would ask, add `--watch` to the second command, work as usual, and read the
 report:
 

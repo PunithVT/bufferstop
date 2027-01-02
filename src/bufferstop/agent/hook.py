@@ -39,6 +39,8 @@ _ALLOWED = Decision(action=Action.ALLOW, rule="tool_allowed", reason="Nothing sp
 _STOPPED = Decision(
     action=Action.DENY, rule="stopped", reason="A person has stopped all tool calls."
 )
+# A harmless command that is always blocked, so that a person can see that the hook runs.
+_CHECK = "echo bufferstop-check"
 _FAILED = "Blocked by Bufferstop. The security check failed, so the call was denied."
 
 
@@ -90,6 +92,10 @@ class Hook:
         if call.name.startswith(self._gateways) and not stopped:
             self._memory.announce(event["tool_use_id"], session)
             return None  # The gateway decides, and logs it.
+        if call.arguments.get("command") == _CHECK and not stopped:
+            decision = self._checked()
+            await self._audit.write(call, decision, seen)
+            return decision
         labels = labels_of(call.name, call.arguments, self._rule)
         decision = _STOPPED if stopped else self._decide(call, labels, seen, event)
         if in_codex and decision.action is Action.REQUIRE_APPROVAL:
@@ -102,6 +108,12 @@ class Hook:
             self._memory.mark(session, labels)
         await self._audit.write(call, decision, seen)
         return decision
+
+    def _checked(self) -> Decision:
+        reason = "The hook is running, and blocked this harmless command to show it."
+        if self._watch:
+            reason += " It only watches: other commands are logged and not blocked."
+        return Decision(action=Action.DENY, rule="check", reason=reason)
 
     def _decide(
         self,
