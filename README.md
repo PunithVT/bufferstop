@@ -1,6 +1,8 @@
 # Bufferstop
 
-An open-source MCP security gateway that sits between AI agents and their tools.
+An open-source MCP security gateway that sits between AI agents and their tools. It blocks data
+theft by prompt injection, even when the attack is not detected. Hooks extend it to the built-in
+tools of Claude Code, Codex and GitHub Copilot CLI.
 
 Bufferstop assumes the model can be tricked. It enforces permissions outside
 the model, inspects data going in and out, and logs every decision.
