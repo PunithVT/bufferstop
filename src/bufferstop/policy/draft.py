@@ -192,6 +192,8 @@ def _guess(tool: Tool, servers: Container[str]) -> tuple[Action, set[Label], lis
         labels |= {Label.UNTRUSTED, Label.EXTERNAL}  # An address can carry data out.
     if reads and not (sends or changes or runs):
         arguments.discard("channel")  # The one that is read.
+        if "from" in arguments:
+            arguments.discard("to")  # A range of time, or whose messages to find.
     if arguments & _RECIPIENTS:
         labels.add(Label.EXTERNAL)
     if hints is not None and hints.open_world_hint:
