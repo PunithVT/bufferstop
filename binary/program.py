@@ -1,4 +1,4 @@
-"""Start of the single-file program, which holds all commands."""
+"""Start of the packaged program, which holds all commands."""
 
 import os
 import sys

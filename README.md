@@ -215,7 +215,7 @@ shares one memory with the gateway:
    bufferstop-hook --policy policy.yaml --memory ~/.bufferstop --gateway safe --settings
    ```
 
-   Use `uv run` before both commands in a source checkout, and `bufferstop hook` with the single file.
+   Use `uv run` before both commands in a source checkout, and `bufferstop hook` with the [download](#install-without-python).
    Without a gateway, leave `--gateway` out. The hook then covers Claude Code's own tools alone.
 
 3. Start a new session, and ask the agent to run `echo bufferstop-check`. The hook always blocks this
@@ -413,30 +413,31 @@ start the API with `--migrate` once.
 - The score belongs to the page, not to a person: everyone with the operator token shares it.
 - We have not measured how much drills improve attention.
 
-## Install a single file
+## Install without Python
 
-One program holds both commands, the web page and Python itself. The computer that runs it needs
+One folder holds both commands, the web page and Python itself. The computer that runs it needs
 neither Python nor Node. Download it from the
 [releases page](https://github.com/PunithVT/bufferstop/releases), or in a terminal:
 
 ```bash
-name=bufferstop-linux-x86_64   # or bufferstop-linux-arm64, or bufferstop-macos-arm64
-curl -fLO "https://github.com/PunithVT/bufferstop/releases/download/v0.1.0/$name"
-curl -fL https://github.com/PunithVT/bufferstop/releases/download/v0.1.0/SHA256SUMS | grep "$name\$" | shasum -a 256 -c
-chmod +x "$name" && mv "$name" bufferstop
+name=bufferstop-linux-x86_64.tar.gz   # or bufferstop-linux-arm64.tar.gz, or bufferstop-macos-arm64.tar.gz
+curl -fLO "https://github.com/PunithVT/bufferstop/releases/download/v0.2.0/$name"
+curl -fL https://github.com/PunithVT/bufferstop/releases/download/v0.2.0/SHA256SUMS | grep "$name\$" | shasum -a 256 -c
+tar -xzf "$name"   # makes the folder bufferstop
 ```
 
-Use `bufferstop` as above, and `bufferstop api` in place of `bufferstop-api`:
+Use `bufferstop` as above, `bufferstop hook` in place of `bufferstop-hook`, and `bufferstop api` in place
+of `bufferstop-api`:
 
 ```bash
-./bufferstop --policy policy.yaml -- your-server-command
-./bufferstop api --migrate   # with the two tokens in its environment
+./bufferstop/bufferstop --policy policy.yaml -- your-server-command
+./bufferstop/bufferstop api --migrate   # with the two tokens in its environment
 ```
 
-On Windows, in PowerShell, it is a folder instead of one file:
+On Windows, in PowerShell:
 
 ```powershell
-curl.exe -fLO https://github.com/PunithVT/bufferstop/releases/download/v0.1.0/bufferstop-windows-x86_64.zip
+curl.exe -fLO https://github.com/PunithVT/bufferstop/releases/download/v0.2.0/bufferstop-windows-x86_64.zip
 Expand-Archive bufferstop-windows-x86_64.zip .
 .\bufferstop\bufferstop.exe --policy policy.yaml -- your-server-command
 ```
@@ -444,16 +445,9 @@ Expand-Archive bufferstop-windows-x86_64.zip .
 - Linux needs glibc 2.34 or later, as in Ubuntu 22.04, Debian 12 and RHEL 9. On a Mac it needs an
   Apple processor. The program is not signed, so macOS blocks it if a browser downloaded it; `curl`
   avoids that.
-- Each start of the single file unpacks about 80 MB into the temporary folder and removes it at the
-  end. If that folder does not allow programs to run, set `TMPDIR` to one that does.
-- The unpacking makes [the hook](#cover-claude-codes-own-tools) slower. It runs before and after each
-  tool call, and took 0.8 seconds each time on a Linux test machine. Installed with
-  [uv](https://docs.astral.sh/uv/), it took 0.3. This needs no source checkout, and uv brings Python if
-  it is missing. The web page is only in the single file:
-
-  ```bash
-  uv tool install git+https://github.com/PunithVT/bufferstop@v0.1.0
-  ```
+- Keep the folder together, in a place that a sandboxed tool server cannot change.
+- With [uv](https://docs.astral.sh/uv/) you can also install the commands from source, without the web
+  page: `uv tool install git+https://github.com/PunithVT/bufferstop@v0.2.0`
 
 To build it yourself, from a source checkout:
 
@@ -796,7 +790,7 @@ Planned: LangGraph and Docker Compose. The rest is in use.
 | Injection detection | Rules, then a 130 KB linear model | Finds more than rules alone; no extra packages, about 0.5 ms for 2 KB of text |
 | Demo agent | LangGraph | A realistic agent to attack and protect |
 | Tests and quality | pytest, Ruff, mypy, GitHub Actions | Tests, linting and types checked on every push |
-| Packaging | PyInstaller, Docker Compose | One file to install; the full demo with one command |
+| Packaging | PyInstaller, Docker Compose | One folder to install; the full demo with one command |
 
 Redis is left out until there is a clear need.
 
@@ -822,7 +816,7 @@ bufferstop/
 │   ├── sandbox.py         # Limits what a tool server can reach
 │   ├── transport.py       # Connections over stdio and HTTP
 │   └── api/               # FastAPI service, database and its Alembic migrations
-├── binary/                # Builds the single-file program
+├── binary/                # Builds the program that needs no Python
 ├── frontend/              # React page for approvals and activity
 ├── policies/default.yaml  # Policy for the demo tools
 ├── examples/              # Demo tool server and scripted demos
@@ -856,7 +850,7 @@ Planned: Docker files.
 - [x] **5h. Named agents:** which agent made a call, with a token for each
 - [x] **5i. Browser sign-in** for hosted tool servers that give out no token
 - [x] **6a. Process sandbox** for tool servers on Linux
-- [x] **6b. Single file to install**
+- [x] **6b. Install without Python**
 - [x] **7. Demos:** the five scenarios below, with a [video](docs/demo.mp4)
 
 ## Demo scenarios

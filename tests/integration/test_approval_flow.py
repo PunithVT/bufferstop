@@ -431,7 +431,7 @@ def test_environment_proxy_is_not_used_for_loopback(monkeypatch: pytest.MonkeyPa
 
 BIN = Path(sys.executable).parent
 COMMANDS = [([str(BIN / "bufferstop")], [str(BIN / "bufferstop-api")])]
-if PROGRAM := os.environ.get("BUFFERSTOP_TEST_PROGRAM"):  # The single file, see binary/.
+if PROGRAM := os.environ.get("BUFFERSTOP_TEST_PROGRAM"):  # The packaged one, see binary/.
     COMMANDS.append(([PROGRAM], [PROGRAM, "api"]))
 
 

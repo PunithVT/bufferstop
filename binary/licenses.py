@@ -1,4 +1,4 @@
-"""Prints the licenses of what the single-file program contains, for the release."""
+"""Prints the licenses of what the packaged program contains, for the release."""
 
 import sys
 import sysconfig

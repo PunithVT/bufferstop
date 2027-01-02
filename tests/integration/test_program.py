@@ -1,4 +1,4 @@
-"""The single-file program, when BUFFERSTOP_TEST_PROGRAM names it. See binary/."""
+"""The packaged program, when BUFFERSTOP_TEST_PROGRAM names it. See binary/."""
 
 import asyncio
 import json
@@ -83,12 +83,10 @@ def test_tool_server_does_not_get_the_programs_libraries(
 
 @pytest.mark.skipif(sys.platform != "linux", reason="needs bubblewrap")
 def test_sandbox_cannot_change_the_program(tmp_path: Path) -> None:
-    unpacked = tmp_path / "unpacked"
-    unpacked.mkdir()
-    for shared in (Path(PROGRAM).resolve().parent, unpacked):
+    folder = Path(PROGRAM).resolve().parent
+    for shared in (folder, folder / "_internal"):
         done = subprocess.run(  # noqa: S603
             [PROGRAM, "--policy", POLICY, "--sandbox", "--allow-write", shared, "--", "true"],
-            env=os.environ | {"TMPDIR": str(unpacked)},
             cwd=tmp_path,
             capture_output=True,
             text=True,

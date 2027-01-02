@@ -31,10 +31,10 @@ jobs:
         run: sudo apt-get install -y bubblewrap
       - run: uv run pytest tests/integration/test_program.py tests/integration/test_approval_flow.py
         env:
-          BUFFERSTOP_TEST_PROGRAM: ${{ github.workspace }}/dist/bufferstop${{ runner.os == 'Windows' && '/bufferstop.exe' || '' }}
+          BUFFERSTOP_TEST_PROGRAM: ${{ github.workspace }}/dist/bufferstop/bufferstop${{ runner.os == 'Windows' && '.exe' || '' }}
       # The oldest supported Linux, without Python.
       - if: runner.os == 'Linux'
-        run: docker run --rm -v "$PWD/dist:/dist:ro" almalinux:9-minimal /dist/bufferstop --version
+        run: docker run --rm -v "$PWD/dist:/dist:ro" almalinux:9-minimal /dist/bufferstop/bufferstop --version
       # Only a release keeps the files.
       - if: startsWith(github.ref, 'refs/tags/')
         shell: bash
@@ -45,7 +45,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             (cd dist && 7z a "../release/${{ matrix.name }}.zip" bufferstop)
           else
-            mv dist/bufferstop "release/${{ matrix.name }}"
+            tar -czf "release/${{ matrix.name }}.tar.gz" -C dist bufferstop
           fi
           uv run --locked --isolated --managed-python --no-dev python binary/licenses.py > "release/${{ matrix.name }}-licenses.txt"
       - if: startsWith(github.ref, 'refs/tags/')
