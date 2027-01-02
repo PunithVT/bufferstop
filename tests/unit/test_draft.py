@@ -220,3 +220,45 @@ def test_notion_can_be_read_but_not_changed_without_approval() -> None:
     assert rules["API-post-search"].labels == rules["API-query-data-source"].labels == {U, P}
     assert rules["API-post-search"].action is Action.ALLOW
     assert rules["API-post-page"].action is Action.REQUIRE_APPROVAL
+
+
+def test_a_download_by_id_returns_private_files() -> None:
+    def labels(name: str, *arguments: str) -> frozenset[Label]:
+        return draft(tool(name, *arguments)).tools[name].labels
+
+    assert labels("download_attachment", "attachment_id") == {U, P}
+    assert labels("get_file_download_url", "file_id") == {U, P}
+    assert labels("download_report", "period") == {U, P, E}
+    assert labels("download_page", "url") == {U, E}
+
+
+@pytest.mark.parametrize(
+    ("package", "name", "labels", "action"),
+    [
+        ("duckduckgo-mcp-server", "search", {U, E}, Action.ALLOW),
+        ("awslabs.aws-documentation-mcp-server@latest", "recommend", {U, E}, Action.ALLOW),
+        ("mcp-server-git==2026.1.1", "git_add", set(), Action.ALLOW),
+        ("mcp-server-git", "git_commit", {D}, Action.REQUIRE_APPROVAL),
+        ("mcp-atlassian", "confluence_reply_to_comment", {E, D}, Action.REQUIRE_APPROVAL),
+    ],
+)
+def test_known_python_servers(package: str, name: str, labels: set[Label], action: Action) -> None:
+    known = known_server(("uvx", package), ())
+    assert known is not None
+    policy = draft_policy([tool(name)], (), {"": known})
+    rule = Policy.model_validate(yaml.safe_load(policy)).tools[name]
+    assert (rule.labels, rule.action) == (labels, action)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("uvx",),
+        ("uvx", "--from", "other", "mcp-server-git"),
+        ("uvx", "mcp-server-git@https://a.example/x.whl"),
+        ("uvx", "@playwright/mcp", "--isolated"),
+        ("npx", "mcp-server-git"),
+    ],
+)
+def test_other_sources_of_python_servers_are_not_known(command: tuple[str, ...]) -> None:
+    assert known_server(command, ()) is None

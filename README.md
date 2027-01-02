@@ -48,7 +48,7 @@ Review the file, above all the lines marked `CHECK`. The labels are guesses from
 tools and their arguments. Where a name leaves doubt the draft is strict, so expect to loosen it. A
 server can choose misleading names, so a draft is no proof that a tool is harmless.
 
-Five widely used servers get labels that were chosen by reading what their tools do. Bufferstop goes by
+Nine widely used servers get labels that were chosen by reading what their tools do. Bufferstop goes by
 the command you type, not by what the server says:
 
 | Command | What the draft allows |
@@ -58,6 +58,10 @@ the command you type, not by what the server says:
 | `npx @upstash/context7-mcp` | Looking up documentation, without an API key |
 | `npx @notionhq/notion-mcp-server` | Reading. Every change needs approval |
 | `npx @modelcontextprotocol/server-filesystem` | Reading. Changing a file needs approval |
+| `uvx mcp-atlassian` | Reading Jira and Confluence. Every change needs approval |
+| `uvx mcp-server-git` | Reading, staging and new branches. Commits, merges and checkouts need approval |
+| `uvx duckduckgo-mcp-server` | Searching the web and opening pages |
+| `uvx awslabs.aws-documentation-mcp-server` | Searching and reading the documentation |
 
 Without `--isolated`, a browser may be signed in to your accounts, so the draft stays strict. Without
 `--no-file-navigations`, Chrome DevTools also opens files on your computer.

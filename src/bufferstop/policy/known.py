@@ -69,6 +69,25 @@ _NOTION = _labels(
         {_U, _P},
     ),
 )
+# The documentation is public, and the address or question goes to AWS.
+_AWS_DOCS = _labels(
+    (
+        "read_documentation read_sections recommend search_documentation search_table",
+        {_U, _E},
+    ),
+)
+_DUCKDUCKGO = _labels(("fetch_content search", {_U, _E}), ("expand_link", {_U}))
+# These change only the repository on this computer. A commit or checkout can run its hooks.
+_GIT = _labels(
+    ("git_branch git_remote", {_U, _P}),
+    ("git_add git_create_branch", set()),
+    ("git_checkout git_commit git_merge git_reset", {_D}),
+)
+# The first two only read, which their names hide. Others see a reply, as they do a comment.
+_ATLASSIAN = _labels(
+    ("jira_get_create_fields jira_get_request_type_fields", {_U, _P}),
+    ("confluence_reply_to_comment", {_E, _D}),
+)
 _KNOWN = {
     "@playwright/mcp": KnownServer(
         "@playwright/mcp",
@@ -99,8 +118,34 @@ _KNOWN = {
         "Keep `external` on the tools that write if the folder is shared or synced.",
     ),
 }
+# From PyPI. Kept apart, as anyone could have taken the same name on npm.
+_KNOWN_PYTHON = {
+    "awslabs.aws-documentation-mcp-server": KnownServer(
+        "awslabs.aws-documentation-mcp-server",
+        _AWS_DOCS,
+        "Nothing it returns counts as private, as AWS's documentation is public.",
+    ),
+    "duckduckgo-mcp-server": KnownServer(
+        "duckduckgo-mcp-server",
+        _DUCKDUCKGO,
+        "Pages count as public. Add `private` to fetch_content if this computer can open "
+        "internal sites.",
+    ),
+    "mcp-server-git": KnownServer(
+        "mcp-server-git",
+        _GIT,
+        "Commits, merges and checkouts need approval, as they can run the repository's hooks.",
+    ),
+    "mcp-atlassian": KnownServer(
+        "mcp-atlassian",
+        _ATLASSIAN,
+        "Every tool that changes something in Jira or Confluence needs approval, as others may "
+        "see it.",
+    ),
+}
 # A version, but not another source, such as "npm:other-package" or a URL.
 _PACKAGE = re.compile(r"((?:@[\w.-]+/)?[\w.-]+)(?:@[\w.^~-]+)?", re.ASCII)
+_PYTHON_PACKAGE = re.compile(r"([\w.-]+)(?:(?:@|==)[\w.+!-]+)?", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -148,7 +193,10 @@ _CONDITIONS = {
 
 
 def known_server(command: Sequence[str], env: Sequence[str]) -> KnownServer | None:
-    """Recognise `npx [-y] package[@version] options`."""
+    """Recognise `npx [-y] package[@version] options` and `uvx package[@version] options`."""
+    if len(command) > 1 and command[0] == "uvx":
+        found = _PYTHON_PACKAGE.fullmatch(command[1])
+        return None if found is None else _KNOWN_PYTHON.get(found[1])
     if not command or command[0] not in ("npx", "bunx"):
         return None
     words = list(command[1:])
