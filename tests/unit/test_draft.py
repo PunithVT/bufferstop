@@ -283,6 +283,9 @@ def test_reading_from_an_online_service_is_not_external() -> None:
     ("name", "arguments", "labels"),
     [
         ("slack_get_channel_history", ["channel_id"], {U, P}),
+        ("get_annotations", ["from", "to"], {U, P}),
+        ("get_report", ["to"], {U, P, E}),
+        ("get_and_send_report", ["from", "to"], {U, P, E}),
         ("get_user_and_message_them", ["text"], {P, E}),
         ("open_issue_comment", ["text"], {U, P, E}),
         ("import_document", ["file_path", "url"], {U, P, E, D}),
