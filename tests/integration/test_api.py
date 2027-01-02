@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
 from bufferstop.api import Settings, create_app
-from bufferstop.api.database import connect, has_tables, overwrite_erased_data
+from bufferstop.api.database import check_tables, connect, overwrite_erased_data
 from bufferstop.api.settings import DATABASE_URL
 from bufferstop.api.store import Store
 from bufferstop.tokens import ConfigError
@@ -357,9 +357,20 @@ def test_migrations_match_the_models(
     config = Config(ROOT / "alembic.ini")
     command.check(config)
     command.downgrade(config, "base")
-    assert not has_tables(engine)
+    with pytest.raises(ConfigError, match="--migrate"):
+        check_tables(engine)
+    command.upgrade(config, "0005")  # Every table exists, but a column is missing.
+    with pytest.raises(ConfigError, match="--migrate"):
+        check_tables(engine)
     command.upgrade(config, "head")
-    assert has_tables(engine)
+    check_tables(engine)
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE alembic_version SET version_num = '9999'"))
+    try:
+        with pytest.raises(ConfigError, match="newer version"):
+            check_tables(engine)
+    finally:
+        command.stamp(config, "head", purge=True)
 
 
 def test_sqlite_file_is_private_and_erased(tmp_path: Path) -> None:

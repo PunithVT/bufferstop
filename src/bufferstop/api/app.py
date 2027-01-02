@@ -6,6 +6,7 @@ import logging
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
@@ -36,6 +37,7 @@ from bufferstop.api.schemas import (
 )
 from bufferstop.api.settings import Settings
 from bufferstop.api.store import (
+    ENTRIES_REMOVED,
     MAX_PENDING_PER_SESSION,
     NotFoundError,
     NotPendingError,
@@ -51,6 +53,7 @@ from bufferstop.models import Action
 FRONTEND = Path(__file__).resolve().parent / "page"  # Made by "npm run build".
 MAX_ID = 2**63 - 1
 EXPIRE_INTERVAL = 30.0  # Seconds between two searches for overdue approvals.
+REMOVE_INTERVAL = 24 * 60 * 60.0
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +73,7 @@ def create_app(
     frontend: Path = FRONTEND,
     store: Store | None = None,
     exporter: Exporter | None = None,
+    keep_days: int | None = None,
 ) -> FastAPI:
     """`store` replaces the one that the database and drill settings would give."""
     if store is None:
@@ -84,11 +88,21 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        task = asyncio.create_task(_expire_regularly(store))
+        tasks = [
+            asyncio.create_task(
+                _regularly(store.expire_old, EXPIRE_INTERVAL, "expire old approvals")
+            )
+        ]
+        if keep_days is not None:
+            remove = partial(store.remove_old, keep_days)
+            tasks.append(
+                asyncio.create_task(_regularly(remove, REMOVE_INTERVAL, "remove old entries"))
+            )
         yield
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        for task in tasks:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
         if exporter is not None:
             await asyncio.to_thread(exporter.close)
 
@@ -109,20 +123,31 @@ def create_app(
     def unknown_api_path(path: str) -> None:
         raise HTTPException(404, "Not Found")
 
+    @app.get("/healthz")
+    def check_health(response: Response) -> dict[str, str]:
+        """For whatever restarts or monitors the API. Needs no token, so it says very little."""
+        try:
+            store.get_stop()  # Every tool call needs this answer.
+        except Exception as exc:
+            logger.error("The database does not work (%s)", type(exc).__name__)
+            response.status_code = 503
+            return {"status": "unavailable"}
+        return {"status": "ok"}
+
     if frontend.is_dir():
         app.mount("/", _Frontend(directory=frontend, html=True))
     return app
 
 
-async def _expire_regularly(store: Store) -> None:
-    """Erase overdue arguments when no request does. The first time is at the start."""
+async def _regularly(work: Callable[[], object], interval: float, what: str) -> None:
+    """Clean up when no request does. The first time is at the start."""
     while True:
         try:
-            await asyncio.to_thread(store.expire_old)
+            await asyncio.to_thread(work)
         except Exception as exc:
             # Only the type: messages can quote the database URL or a query.
-            logger.error("Could not expire old approvals (%s)", type(exc).__name__)
-        await asyncio.sleep(EXPIRE_INTERVAL)
+            logger.error("Could not %s (%s)", what, type(exc).__name__)
+        await asyncio.sleep(interval)
 
 
 def _gateway_routes(store: Store, shared: str, agents: Mapping[str, str]) -> APIRouter:
@@ -140,6 +165,9 @@ def _gateway_routes(store: Store, shared: str, agents: Mapping[str, str]) -> API
 
     @router.post("/events", status_code=201)
     def add_event(event: NewEvent, request: Request) -> Event:
+        if event.rule == ENTRIES_REMOVED:
+            # With it, missing entries would look like a clean-up.
+            raise HTTPException(422, "This rule is reserved")
         agent = agent_of(request, event.agent)
         return store.add_event(event.model_copy(update={"agent": agent}))
 

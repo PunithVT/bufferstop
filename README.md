@@ -542,6 +542,17 @@ To notice later if the newest entries are removed, keep this checkpoint elsewher
 This shows that a log was changed, but does not prevent it. It does not help against someone who has
 the key or controls the gateway, because they can write false entries.
 
+### Remove old entries
+
+`bufferstop-api` keeps every entry and approval unless you start it with `--keep-days`, such as
+`--keep-days 365`. It then removes what is older at the start and once a day. The least is 31 days.
+
+Each time it first adds an entry, `old_entries_removed`, that says which entries go. `--verify-log`
+uses it to tell a clean-up from an attack, and still finds any other missing entry. With a key, nobody
+else can write such an entry. Copy the entries first if you must keep them for longer.
+
+A log file is never shortened. To start a new one, stop the gateways that use it and move the file away.
+
 ## Send the log to your monitoring system
 
 Bufferstop can send a copy of every log entry to any system that accepts OpenTelemetry logs over

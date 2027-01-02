@@ -1,15 +1,17 @@
-"""Command line: bufferstop-api [--host HOST] [--port PORT] [--migrate | --verify-log]"""
+"""Command line: bufferstop-api [--host HOST] [--port PORT] [--migrate] [--verify-log]"""
 
 import argparse
 import os
 import sys
+from importlib.metadata import version
 
 import uvicorn
 from sqlalchemy.exc import SQLAlchemyError
 
 from bufferstop.api.app import create_app
-from bufferstop.api.database import has_tables, migrate
+from bufferstop.api.database import check_tables, migrate
 from bufferstop.api.settings import DATABASE_URL, Settings
+from bufferstop.api.store import MIN_KEEP_DAYS
 from bufferstop.audit.chain import LogChangedError, parse_checkpoint
 from bufferstop.audit.export import Exporter, read_headers
 from bufferstop.tokens import ConfigError
@@ -22,10 +24,18 @@ def _port(value: str) -> int:
     return port
 
 
+def _days(value: str) -> int:
+    days = int(value)
+    if not MIN_KEEP_DAYS <= days <= 36_500:
+        raise argparse.ArgumentTypeError(f"must be from {MIN_KEEP_DAYS} to 36500")
+    return days
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="bufferstop-api", description="Run the Bufferstop API and web page."
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('bufferstop')}")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=_port, default=8000)
     parser.add_argument(
@@ -35,6 +45,12 @@ def main(argv: list[str] | None = None) -> int:
         "--otlp-endpoint",
         metavar="URL",
         help="also send log entries to this OpenTelemetry endpoint, such as http://127.0.0.1:4318",
+    )
+    parser.add_argument(
+        "--keep-days",
+        type=_days,
+        metavar="DAYS",
+        help="once a day, remove log entries and approvals that are older (default: keep all)",
     )
     parser.add_argument(
         "--verify-log",
@@ -56,11 +72,8 @@ def main(argv: list[str] | None = None) -> int:
         exporter = None
         if args.otlp_endpoint is not None and not args.verify_log:
             exporter = Exporter(args.otlp_endpoint, read_headers(os.environ))
-        app = create_app(settings, exporter=exporter)
-        if not has_tables(app.state.engine):
-            raise ConfigError(
-                "the database is empty or out of date; add --migrate to create or update its tables"
-            )
+        app = create_app(settings, exporter=exporter, keep_days=args.keep_days)
+        check_tables(app.state.engine)
         if args.verify_log:
             checkpoint = parse_checkpoint(args.checkpoint) if args.checkpoint else None
             print(app.state.store.verify_log(checkpoint))

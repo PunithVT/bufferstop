@@ -6,6 +6,8 @@ from typing import Any
 
 from alembic import command
 from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from alembic.util import CommandError
 from sqlalchemy import (
     JSON,
@@ -20,7 +22,6 @@ from sqlalchemy import (
     Text,
     create_engine,
     event,
-    inspect,
     make_url,
 )
 from sqlalchemy.exc import ArgumentError
@@ -193,8 +194,18 @@ def migrate() -> None:
         raise ConfigError(str(exc)) from None
 
 
-def has_tables(engine: Engine) -> bool:
-    return set(Base.metadata.tables) <= set(inspect(engine).get_table_names())
+def check_tables(engine: Engine) -> None:
+    """Raise ConfigError unless the tables are the ones that this version uses."""
+    scripts = ScriptDirectory(str(MIGRATIONS))
+    with engine.connect() as connection:
+        found = MigrationContext.configure(connection).get_current_revision()
+    if found == scripts.get_current_head():
+        return
+    if found is not None and found not in {script.revision for script in scripts.walk_revisions()}:
+        raise ConfigError("a newer version of Bufferstop has changed the database; use that one")
+    raise ConfigError(
+        "the database is empty or out of date; add --migrate to create or update its tables"
+    )
 
 
 def overwrite_erased_data(connection: Any, _: Any) -> None:
