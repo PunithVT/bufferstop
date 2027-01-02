@@ -230,7 +230,10 @@ def _say(decision: str, reason: str) -> dict[str, Any]:
 
 
 def _codex_settings(command: list[str]) -> dict[str, Any]:
-    hook = {"type": "command", "command": shlex.join(command), "timeout": _TIMEOUT}
+    # Codex uses cmd on Windows, which only knows double quotes.
+    quoted = " ".join(f'"{word}"' for word in command)
+    line = quoted if sys.platform == "win32" else shlex.join(command)
+    hook = {"type": "command", "command": line, "timeout": _TIMEOUT}
     return {"hooks": {name: [{"hooks": [hook]}] for name in codex.EVENTS}}
 
 

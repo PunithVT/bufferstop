@@ -2,7 +2,8 @@
 
 import asyncio
 import json
-import shlex
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -88,11 +89,21 @@ def test_patches_to_important_files_are_denied(agent: Codex) -> None:
 
 
 def test_codex_settings_run_the_hook(tmp_path: Path) -> None:
-    done = Codex(tmp_path, "--agent", "codex", "--settings").run("")
+    """Through the shell of the system, as Codex does. It runs the call if that fails."""
+    folder = tmp_path / "with space & more"
+    folder.mkdir()
+    program = Path(sys.executable).with_name("bufferstop-hook")
+    command = [program, "--agent", "codex", "--policy", POLICY, "--memory", folder, "--settings"]
+    done = subprocess.run(command, capture_output=True, text=True, check=True)  # noqa: S603
     hooks = json.loads(done.stdout)["hooks"]
     assert set(hooks) == {"SessionStart", "PreToolUse", "PostToolUse"}
-    command = shlex.split(hooks["PreToolUse"][0]["hooks"][0]["command"])
-    assert command[-2:] == ["--agent", "codex"]
+    event = {"hook_event_name": "PreToolUse", "session_id": "without-a-record"}
+    event |= {"tool_name": "Bash", "tool_input": {"command": "git push"}, "tool_use_id": "c1"}
+    line = hooks["PreToolUse"][0]["hooks"][0]["command"]
+    answer = subprocess.run(  # noqa: S602
+        line, shell=True, input=json.dumps(event), capture_output=True, text=True, timeout=30
+    )
+    assert '"permissionDecision": "deny"' in answer.stdout, answer.stderr
 
 
 def test_the_option_denies_without_a_sign_of_codex(tmp_path: Path) -> None:
