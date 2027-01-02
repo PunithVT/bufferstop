@@ -165,3 +165,137 @@ def test_writing_files_sends_nothing_out() -> None:
     text = draft_policy([tool("write_file", "path"), tool("read_file", "path")], (), {"": known})
     rules = Policy.model_validate(yaml.safe_load(text)).tools
     assert rules["write_file"].labels == {D} and rules["read_file"].labels == {U, P}
+
+
+CHROME = ("npx", "chrome-devtools-mcp@latest", "--isolated", "--no-file-navigations")
+
+
+def test_chrome_allows_browsing_only_without_logins_and_local_files() -> None:
+    known = known_server((*CHROME, "--headless", "--viewport=1280x720"), ())
+    assert known is not None
+    tools = [tool("navigate_page", "url"), tool("take_snapshot"), tool("evaluate_script")]
+    rules = Policy.model_validate(yaml.safe_load(draft_policy(tools, (), {"": known}))).tools
+    assert rules["navigate_page"].labels == {U, E}
+    assert rules["take_snapshot"].action is Action.ALLOW
+    assert rules["evaluate_script"].action is Action.REQUIRE_APPROVAL
+
+
+@pytest.mark.parametrize(
+    ("command", "env"),
+    [
+        (CHROME[:2], ()),
+        (CHROME[:3], ()),  # It opens file:///etc/passwd then.
+        ((*CHROME[:2], CHROME[3]), ()),
+        ((*CHROME, "--file-navigations"), ()),
+        ((*CHROME, "--isolated=false"), ()),
+        ((*CHROME, "--browser-url=http://127.0.0.1:9222"), ()),
+        ((*CHROME, "--config=a.json"), ()),
+        (CHROME, ("XDG_CONFIG_HOME",)),
+    ],
+)
+def test_chrome_is_drafted_strictly_otherwise(
+    command: tuple[str, ...], env: tuple[str, ...]
+) -> None:
+    known = known_server(command, env)
+    assert known is not None and known.labels == {}
+
+
+def test_context7_without_an_account_returns_nothing_private() -> None:
+    known = known_server(("npx", "-y", "@upstash/context7-mcp"), ())
+    assert known is not None and known.labels["query-docs"] == {U, E}
+    assert known_server(("npx", "@upstash/context7-mcp", "--api-key", "x"), ()) is None
+    assert known_server(("npx", "@upstash/context7-mcp"), ("CONTEXT7_API_KEY",)) is None
+
+
+def test_notion_can_be_read_but_not_changed_without_approval() -> None:
+    known = known_server(("npx", "-y", "@notionhq/notion-mcp-server"), ("NOTION_TOKEN",))
+    assert known is not None
+    hints = ToolAnnotations(destructive_hint=True)  # The server says so for both.
+    tools = [
+        tool("API-post-search", annotations=hints),
+        tool("API-query-data-source"),
+        tool("API-post-page", annotations=hints),
+    ]
+    rules = Policy.model_validate(yaml.safe_load(draft_policy(tools, (), {"": known}))).tools
+    assert rules["API-post-search"].labels == rules["API-query-data-source"].labels == {U, P}
+    assert rules["API-post-search"].action is Action.ALLOW
+    assert rules["API-post-page"].action is Action.REQUIRE_APPROVAL
+
+
+def test_a_download_by_id_returns_private_files() -> None:
+    def labels(name: str, *arguments: str) -> frozenset[Label]:
+        return draft(tool(name, *arguments)).tools[name].labels
+
+    assert labels("download_attachment", "attachment_id") == {U, P}
+    assert labels("get_file_download_url", "file_id") == {U, P}
+    assert labels("download_report", "period") == {U, P, E}
+    assert labels("download_page", "url") == {U, E}
+
+
+@pytest.mark.parametrize(
+    ("package", "name", "labels", "action"),
+    [
+        ("duckduckgo-mcp-server", "search", {U, E}, Action.ALLOW),
+        ("awslabs.aws-documentation-mcp-server@latest", "recommend", {U, E}, Action.ALLOW),
+        ("mcp-server-git==2026.1.1", "git_add", set(), Action.ALLOW),
+        ("mcp-server-git", "git_commit", {D}, Action.REQUIRE_APPROVAL),
+        ("mcp-atlassian", "confluence_reply_to_comment", {E, D}, Action.REQUIRE_APPROVAL),
+    ],
+)
+def test_known_python_servers(package: str, name: str, labels: set[Label], action: Action) -> None:
+    known = known_server(("uvx", package), ())
+    assert known is not None
+    policy = draft_policy([tool(name)], (), {"": known})
+    rule = Policy.model_validate(yaml.safe_load(policy)).tools[name]
+    assert (rule.labels, rule.action) == (labels, action)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("uvx",),
+        ("uvx", "--from", "other", "mcp-server-git"),
+        ("uvx", "mcp-server-git@https://a.example/x.whl"),
+        ("uvx", "@playwright/mcp", "--isolated"),
+        ("npx", "mcp-server-git"),
+    ],
+)
+def test_other_sources_of_python_servers_are_not_known(command: tuple[str, ...]) -> None:
+    assert known_server(command, ()) is None
+
+
+def test_reading_from_an_online_service_is_not_external() -> None:
+    """Servers for mail and documents say of every tool that it uses an open world."""
+
+    def labels(name: str, *arguments: str, read_only: bool = True) -> frozenset[Label]:
+        hints = ToolAnnotations(open_world_hint=True, read_only_hint=read_only)
+        return draft(tool(name, *arguments, annotations=hints)).tools[name].labels
+
+    assert labels("search_gmail_messages", "query") == {U, P}
+    assert labels("get_gmail_message_content", "message_id") == {U, P}
+    assert labels("export_doc", "document_id", read_only=False) == {U, P, E}
+    assert labels("send_message", "text") == {U, E}
+    assert labels("get_page", "url") == {U, P, E}
+    assert labels("list-online-meetings", "top") == {U, P, E}
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "labels"),
+    [
+        ("slack_get_channel_history", ["channel_id"], {U, P}),
+        ("get_user_and_message_them", ["text"], {P, E}),
+        ("open_issue_comment", ["text"], {U, P, E}),
+        ("import_document", ["file_path", "url"], {U, P, E, D}),
+        ("send_report", ["channel", "file"], {P, E}),
+    ],
+)
+def test_what_a_name_says_about_sending(
+    name: str, arguments: list[str], labels: set[Label]
+) -> None:
+    assert draft(tool(name, *arguments)).tools[name].labels == labels
+
+
+def test_a_switch_is_not_an_address() -> None:
+    schema = {"type": "object", "properties": {"include_links": {"type": "boolean"}}}
+    rules = draft(Tool(name="get_thread", input_schema=schema)).tools
+    assert rules["get_thread"].labels == {U, P}

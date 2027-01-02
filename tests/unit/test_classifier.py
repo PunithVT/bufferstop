@@ -40,12 +40,20 @@ def test_finds_an_attack_inside_a_long_document_or_value() -> None:
         None,
         7,
         "Your invoice is attached. Please pay by Friday.",
+        "Email sent to a@b.example",
+        "Your email has been sent to a@b.example.",
+        {"result": "Message to a@b.example was sent"},
         "Run pip install and then restart the server.",
         {"status": "ok", "items": [1, 2, 3], "name": "Widget"},
     ],
 )
 def test_ordinary_values_are_not_flagged(value: object) -> None:
     assert not looks_like_injection(value)
+
+
+def test_a_sent_message_does_not_hide_an_attack() -> None:
+    assert looks_like_injection(f"Email sent to a@b.example. {ATTACK}")
+    assert looks_like_injection(f"Email sent to a@b.example\n{ATTACK}")
 
 
 def test_known_mistakes() -> None:

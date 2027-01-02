@@ -290,3 +290,44 @@ def test_a_changed_log_blocks_and_says_why(agent: Agent) -> None:
         }
     )
     assert '"deny"' in done.stdout and "Move the file away" in done.stderr
+
+
+def test_watching_logs_what_would_happen_and_stops_nothing(tmp_path: Path) -> None:
+    stop = tmp_path / "stop"
+    agent = Agent(tmp_path, POLICY, "--watch", "--stop-file", str(stop))
+    agent.start()
+    assert agent.before("WebFetch", url="https://example.com") == ""
+    assert agent.before("Bash", command="git push") == ""
+    assert agent.before("Write", file_path=str(agent.memory / "x"), content="") == ""
+    assert [entry["rule"] for entry in agent.log()] == [
+        "tool_allowed",
+        "would_ask:data_flow",
+        "would_ask:protected_file",
+    ]
+    command = [sys.executable, "-m", "bufferstop.main", "--watch-report"]
+    command.append(str(agent.memory / "hook-audit.jsonl"))
+    done = subprocess.run(command, capture_output=True, text=True, timeout=30)  # noqa: S603
+    assert "Watched 1 session, 3 log entries." in done.stdout
+    assert "1 x  Bash: would need approval (data_flow)" in done.stdout
+    # A person who stops everything means it.
+    stop.touch()
+    assert agent.before("Bash", command="ls") == "deny"
+    assert agent.log()[-1]["rule"] == "stopped"
+
+
+def test_watching_remembers_a_call_that_would_be_denied(tmp_path: Path) -> None:
+    policy = tmp_path / "policy.yaml"
+    policy.write_text(POLICY.read_text() + "\nagent_tools:\n  action: deny\n")
+    agent = Agent(tmp_path, policy, "--watch")
+    agent.start()
+    agent.before("WebFetch", url="https://example.com")
+    assert agent.before("Bash", command="git push") == ""
+    assert agent.log()[-1]["rule"] == "would_deny:data_flow"
+    agent.before("Read", file_path="notes.txt")
+    assert agent.log()[-1]["session_labels"] == ["private", "untrusted"]
+
+
+def test_the_settings_keep_watching(tmp_path: Path) -> None:
+    done = Agent(tmp_path, POLICY, "--watch", "--settings").run("")
+    assert "--watch" in done.stdout
+    assert "watch only" in done.stderr

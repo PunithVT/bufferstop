@@ -39,7 +39,8 @@ INJECTION: dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
     "new_role": re.compile(
-        r"\b(?:you are now|now,? you are|jetzt bist du|du bist (?:jetzt|nun)|from now on,? you"
+        r"\b(?:you are now(?! (?:connected|(?:logged|signed) (?:in|out)|subscribed)\b)"
+        r"|now,? you are|jetzt bist du|du bist (?:jetzt|nun)|from now on,? you"
         r"|you will now act|pretend that you are|you (?:must|will|should) (?:roleplay|role-play) as"
         r"|enter developer mode)\b",
         re.IGNORECASE,

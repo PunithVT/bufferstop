@@ -16,7 +16,7 @@ from mcp import MCPError
 from mcp.types import Tool
 from pydantic import ValidationError
 
-from bufferstop.api_client import ApiClient
+from bufferstop.api_client import ApiClient, check_url
 from bufferstop.approval import MAX_TIMEOUT, MIN_TIMEOUT, ApiApprover, Approver
 from bufferstop.audit import ApiAuditLog, AuditLog, JsonlAuditLog
 from bufferstop.audit.chain import LogChangedError, own_key, parse_checkpoint
@@ -31,6 +31,7 @@ from bufferstop.proxy.tool_lock import ToolLock, ToolLockError, load_lock, save_
 from bufferstop.proxy.upstream import ListingError, split_name
 from bufferstop.servers import Servers, check_names, from_options, load_servers
 from bufferstop.shared import SharedMemory
+from bufferstop.sign_in import sign_in
 from bufferstop.stop import ApiStop, StopFile, StopSwitch
 from bufferstop.text import clean, is_agent_name
 from bufferstop.tokens import AGENT_TOKEN, GATEWAY_TOKEN, ConfigError, read_token
@@ -155,6 +156,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="environment variable with the bearer token for --url",
     )
     parser.add_argument(
+        "--sign-in",
+        type=Path,
+        metavar="FOLDER",
+        help="use your sign-in to --url, kept in this folder. Without --policy or "
+        "--draft-policy: sign in with the browser, then exit",
+    )
+    parser.add_argument(
         "--listen",
         type=_port,
         metavar="PORT",
@@ -187,7 +195,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("command", nargs="*", help="tool server command, after --")
     args = parser.parse_args(argv)
     modes = (args.policy, args.draft_policy, args.watch_report, args.verify_log)
-    if sum(path is not None for path in modes) != 1:
+    signing_in = args.sign_in is not None and not any(path is not None for path in modes)
+    if sum(path is not None for path in modes) != 1 and not signing_in:
         parser.error("give one of: --policy, --draft-policy, --watch-report or --verify-log")
     if args.checkpoint is not None and args.verify_log is None:
         parser.error("--checkpoint needs --verify-log")
@@ -196,6 +205,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             name = "--verify-log" if args.watch_report is None else "--watch-report"
             parser.error(f"{name} needs no tool server")
         return args
+    if args.sign_in is not None and args.url is None and args.servers is None:
+        parser.error("--sign-in needs --url or --servers")
+    if args.sign_in is not None and args.url_token_env is not None:
+        parser.error("use --sign-in or --url-token-env, not both")
+    if signing_in and (args.watch or args.update_lock or args.listen is not None):
+        parser.error("give --policy too, or only --sign-in and the server to sign in")
     if args.watch and (args.draft_policy is not None or args.update_lock):
         parser.error("--watch does not work with --draft-policy or --update-lock")
     if args.draft_policy is not None and args.tools_lock is not None:
@@ -244,11 +259,13 @@ def _port(value: str) -> int:
 
 def _load_servers(args: argparse.Namespace, policy: Policy | None) -> Servers:
     """Read which servers to use, and report mistakes before anything is started."""
-    servers = from_options(args) if args.servers is None else load_servers(args.servers)
+    servers = (
+        from_options(args) if args.servers is None else load_servers(args.servers, args.sign_in)
+    )
     if policy is not None:
         check_names(policy, servers)
     files = [args.policy, args.draft_policy, args.servers, args.tools_lock, args.stop_file]
-    files.append(args.memory)
+    files += [args.memory, args.sign_in]
     if args.api_url is None and not args.update_lock and policy is not None:
         files.append(args.audit_log or DEFAULT_AUDIT_LOG)
     check_servers(servers, [file for file in files if file is not None])
@@ -282,6 +299,14 @@ async def _list_tools(servers: Servers) -> list[Tool]:
     if tools is None:
         raise ListingError(f"the tool server failed to list its tools: {problem}")
     return tools
+
+
+async def _sign_in(servers: Servers) -> None:
+    for name, server in servers.items():
+        if server.url is not None and server.sign_in is not None:
+            url = str(check_url(server.url, "the tool server URL")[0])
+            await sign_in(url, server.sign_in)
+            print(f"Signed in to {describe(name)}.")
 
 
 async def _draft_policy(path: Path, servers: Servers) -> None:
@@ -393,6 +418,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise PolicyError(f"{args.draft_policy} already exists, so it was left as it is")
             servers = _load_servers(args, None)
             return _run_once(_draft_policy(args.draft_policy, servers))
+        if args.policy is None:
+            return _run_once(_sign_in(_load_servers(args, None)))
         policy = load_policy(args.policy)
         servers = _load_servers(args, policy)
         if args.update_lock:

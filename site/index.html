@@ -142,6 +142,7 @@
     <div>
       <h2>See the attack fail</h2>
       <p>A poisoned document tells an agent to email out a customer record. The demo runs it twice, without and with Bufferstop. You need Python 3.12 and uv. No API key is needed, and all data is fake.</p>
+      <p>Or <a href="https://github.com/PunithVT/bufferstop/releases">download a ready-made program</a> for Linux, macOS or Windows.</p>
       <p>Bufferstop is in early development and is not ready for production.</p>
     </div>
     <pre tabindex="0" aria-label="Commands to run the demo"><code>git clone https://github.com/PunithVT/bufferstop.git
@@ -156,6 +157,7 @@ uv run python examples/poisoned_document.py</code></pre>
   <ul>
     <li><h3><a href="lethal-trifecta.html">Stop the lethal trifecta in MCP agents</a></h3><p>Why private data, untrusted content and a way out are dangerous together, and how to break the combination with a rule.</p></li>
     <li><h3><a href="secure-mcp-server.html">Put a security gateway in front of an MCP server</a></h3><p>Label the tools, write the policy and connect your agent, step by step.</p></li>
+    <li><h3><a href="claude-code-prompt-injection.html">Stop prompt injection in Claude Code from leaking your files</a></h3><p>A hook for Claude Code, Codex and Copilot CLI that asks before data can leave.</p></li>
   </ul>
 </section>
 </main>

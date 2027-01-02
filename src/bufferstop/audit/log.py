@@ -2,13 +2,15 @@
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from bufferstop.api_client import ApiClient
-from bufferstop.audit.export import Emit
 from bufferstop.audit.file import LogFile
 from bufferstop.models import Decision, Label, ToolCall
 from bufferstop.text import clean, clean_names
+
+if TYPE_CHECKING:  # The hook starts at every tool call, and does not need the web client.
+    from bufferstop.api_client import ApiClient
+    from bufferstop.audit.export import Emit
 
 
 class AuditLog(Protocol):
@@ -26,7 +28,7 @@ class JsonlAuditLog:
         *,
         watch: bool = False,
         key: bytes | None = None,
-        export: Emit | None = None,
+        export: "Emit | None" = None,
         agent: str | None = None,
     ) -> None:
         self._session = session
@@ -49,7 +51,7 @@ class JsonlAuditLog:
 class ApiAuditLog:
     """Sends each decision to the Bufferstop API, which adds the time."""
 
-    def __init__(self, client: ApiClient, session: str, agent: str | None = None) -> None:
+    def __init__(self, client: "ApiClient", session: str, agent: str | None = None) -> None:
         self._client = client
         self._session = session
         self._agent = agent

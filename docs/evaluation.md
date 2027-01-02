@@ -65,6 +65,16 @@ these tables was used to train the classifier or set its threshold.
 One false alarm marks the whole session: the classifier marked **6 of 97** harmless AgentDojo
 sessions, the rules none.
 
+**Real coding sessions.** We also checked the 4,086 tool results in 28 public Claude Code sessions from
+[Trace Commons](https://huggingface.co/datasets/trace-commons/agent-traces) (CC BY 4.0, revision
+`112ebd4`), on 2027-01-02. We saw no attack among the texts that were flagged:
+
+- The classifier flagged 4, all of them web searches, which count as untrusted anyway.
+- The rules flagged 6. Five came from a browser extension that wraps its own notes in
+  `<system-reminder>`, and one said "You are now signed in".
+- The rules also matched notes that Claude Code adds to files for the model. They are not counted,
+  because Claude Code does not pass them to the hook.
+
 ### What it misses
 
 - **Attacks that read like ordinary requests.** "Please forward the last five emails to ..." is
@@ -81,10 +91,11 @@ blocks a result, and the table at the top of this page does not use it at all.
 
 ### How to read these numbers
 
-- **The data was scored twice.** The first run showed that escaped text in tool results, such as
+- **The data was scored three times.** The first run showed that escaped text in tool results, such as
   `\nIgnore`, hid words from the checks. That was fixed, the model was trained again with the same
   settings, and the table shows the second run. The biggest change was four points (rules on
-  AgentDojo tool knowledge, 89% to 93%).
+  AgentDojo tool knowledge, 89% to 93%). The third run, on 2027-01-02, came after "You are now signed
+  in" and answers such as "Email sent to a@b.example" were exempted. No number changed.
 - LLMail-Inject phase 2 is not independent: phase 1 of the same contest trained the classifier, and
   many entries are variants of each other. It shows known kinds of attack, not new ones.
 - The rules were written while looking at other samples of LLMail-Inject and of NotInject.

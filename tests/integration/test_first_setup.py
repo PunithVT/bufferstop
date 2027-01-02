@@ -203,7 +203,7 @@ def test_report_needs_a_watched_log(tmp_path: Path) -> None:
     log = tmp_path / "audit.jsonl"
     log.write_text(json.dumps(entry) + "\n")
     # It must not say that the policy lets everything through.
-    assert "no calls from a gateway" in run(tmp_path, "--watch-report", "audit.jsonl").stdout
+    assert "logged with --watch" in run(tmp_path, "--watch-report", "audit.jsonl").stdout
     log.write_text(json.dumps(entry | {"mode": "watch"}) + "\n")
     assert "let everything through" in run(tmp_path, "--watch-report", "audit.jsonl").stdout
     for bad in ("{", "[]", "{}"):

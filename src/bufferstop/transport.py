@@ -23,6 +23,7 @@ import httpx2
 import uvicorn
 from anyio.abc import TaskGroup, TaskStatus
 from mcp import Client, StdioServerParameters
+from mcp.client.oauth import AuthorizationRequiredError
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.lowlevel import Server
@@ -43,6 +44,7 @@ from bufferstop.proxy.upstream import (
 )
 from bufferstop.sandbox import Sandbox
 from bufferstop.servers import ServerConfig, Servers
+from bufferstop.sign_in import stored_sign_in
 from bufferstop.tokens import AGENT_TOKEN, ConfigError, read_token
 
 LOOPBACK = "127.0.0.1"
@@ -57,6 +59,17 @@ class UpstreamError(Exception):
 
     def __init__(self, server: str = ONLY_SERVER) -> None:
         super().__init__(f"{describe(server)} did not answer or closed the connection")
+
+
+class SignInNeededError(UpstreamError):
+    """There is no stored token, or the tool server does not accept it any more."""
+
+    def __init__(self, server: str = ONLY_SERVER) -> None:
+        Exception.__init__(
+            self,
+            f"{describe(server)} needs you to sign in. Start Bufferstop once with --sign-in and "
+            "the same server, but without --policy",
+        )
 
 
 def describe(server: str) -> str:
@@ -123,6 +136,7 @@ async def _connect(name: str, config: ServerConfig, asks: bool) -> AsyncIterator
         headers["Authorization"] = f"Bearer {os.environ[config.token_env]}"
     async with LimitedClient(
         headers=headers,
+        auth=None if config.sign_in is None else stored_sign_in(str(url), config.sign_in),
         timeout=httpx2.Timeout(30, read=300),
         # A proxy set in the environment must not see loopback traffic.
         trust_env=not loopback,
@@ -293,6 +307,9 @@ class HttpUpstream:
         except (SessionNotFoundError, ConnectionClosedError):
             self._retire(connection)
             raise
+        except AuthorizationRequiredError:
+            logger.warning("%s", SignInNeededError(self._name))
+            raise
         finally:
             connection.users -= 1
             self._close_if_unused(connection)
@@ -347,6 +364,8 @@ async def _opened(client: Client, name: str) -> AsyncIterator[Client]:
             opened = await stack.enter_async_context(client)
         except OSError:
             raise
+        except AuthorizationRequiredError:
+            raise SignInNeededError(name) from None
         except Exception:  # Also malformed answers, whose errors quote the server.
             raise UpstreamError(name) from None
         yield opened

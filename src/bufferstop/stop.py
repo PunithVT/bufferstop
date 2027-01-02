@@ -1,11 +1,12 @@
 """The kill switch: blocks every tool call until a person lifts the stop."""
 
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from pydantic import BaseModel, ConfigDict, StrictBool
 
-from bufferstop.api_client import ApiClient
+if TYPE_CHECKING:  # The hook starts at every tool call, and does not need the web client.
+    from bufferstop.api_client import ApiClient
 
 
 class StopSwitch(Protocol):
@@ -39,7 +40,7 @@ class _State(BaseModel):
 class ApiStop:
     """Stops all calls while the operator page says so."""
 
-    def __init__(self, client: ApiClient) -> None:
+    def __init__(self, client: "ApiClient") -> None:
         self._client = client
 
     async def is_stopped(self) -> bool:

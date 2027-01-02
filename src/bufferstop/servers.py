@@ -34,6 +34,7 @@ class ServerConfig:
     url: str | None = None
     token_env: str | None = None
     sandbox: Sandbox | None = None
+    sign_in: Path | None = None  # The folder that holds the tokens.
 
     def check(self) -> None:
         """Report mistakes before anything is started. Messages never contain a value."""
@@ -92,6 +93,7 @@ class _ServerEntry(BaseModel):
     env: tuple[str, ...] = ()
     url: str | None = None
     token_env: str | None = None
+    sign_in: bool = Field(default=False, strict=True)
     sandbox: _SandboxEntry | None = None
 
     @model_validator(mode="after")
@@ -102,6 +104,8 @@ class _ServerEntry(BaseModel):
             raise ValueError("env and sandbox only work with a command")
         if self.url is None and self.token_env is not None:
             raise ValueError("token_env needs a url")
+        if self.sign_in and (self.url is None or self.token_env is not None):
+            raise ValueError("sign_in needs a url, and no token_env")
         # An empty value is easily left behind, and would silently switch the sandbox off.
         if "sandbox" in self.model_fields_set and self.sandbox is None:
             raise ValueError("sandbox is empty: write {} to share nothing, or remove it")
@@ -115,11 +119,14 @@ class _ServersFile(BaseModel):
     servers: dict[_Name, _ServerEntry] = Field(min_length=1)
 
 
-def load_servers(path: Path) -> Servers:
+def load_servers(path: Path, tokens: Path | None = None) -> Servers:
+    """`tokens` is the folder for servers with `sign_in`."""
     try:
         entries = _ServersFile.model_validate(read_yaml(path)).servers
     except (OSError, UnicodeError, TypeError, YAMLError, ValidationError) as exc:
         raise ConfigError(f"cannot load servers {path}: {exc}") from exc
+    if any(entry.sign_in for entry in entries.values()) != (tokens is not None):
+        raise ConfigError("--sign-in and sign_in: true in the servers file need each other")
     return {
         name: ServerConfig(
             command=entry.command,
@@ -129,6 +136,7 @@ def load_servers(path: Path) -> Servers:
             sandbox=None
             if entry.sandbox is None
             else Sandbox(entry.sandbox.read, entry.sandbox.write, entry.sandbox.network),
+            sign_in=tokens if entry.sign_in else None,
         )
         for name, entry in entries.items()
     }
@@ -140,7 +148,7 @@ def from_options(args: argparse.Namespace) -> Servers:
     if args.sandbox:
         sandbox = Sandbox(tuple(args.allow_read), tuple(args.allow_write), args.allow_network)
     server = ServerConfig(
-        tuple(args.command), tuple(args.env), args.url, args.url_token_env, sandbox
+        tuple(args.command), tuple(args.env), args.url, args.url_token_env, sandbox, args.sign_in
     )
     return {ONLY_SERVER: server}
 

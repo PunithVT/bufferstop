@@ -22,6 +22,14 @@ MODEL_FILE = Path(__file__).with_name("injection_model.bin")
 PIECE = 32
 _STEP = PIECE // 2
 _MIN_WORDS = 4
+# What a mail tool answers, as the whole text. So few words say too little to the model.
+_SENT = re.compile(
+    r"\s*(?:your )?(?:e-?mail|message|invitation)(?: (?:has been|was))? (?:successfully )?sent"
+    r"(?: successfully)? to [^\s@,]{1,64}@[a-z0-9.-]{1,253}[.!]?\s*"
+    r"|\s*(?:e-?mail|message|invitation) to [^\s@,]{1,64}@[a-z0-9.-]{1,253} (?:has been|was) "
+    r"(?:successfully )?sent[.!]?\s*",
+    re.IGNORECASE,
+)
 _WORD = re.compile(r"[^\W\d_]+|\d+")
 
 
@@ -79,7 +87,7 @@ def looks_like_injection(value: Any) -> bool:
     """Say whether any text in a JSON value looks like instructions for the agent."""
     if isinstance(value, str):
         model = load_model()
-        return model.score(value) > model.threshold
+        return model.score(value) > model.threshold and _SENT.fullmatch(value) is None
     if isinstance(value, dict):
         value = [*value.keys(), *value.values()]
     return isinstance(value, list) and any(looks_like_injection(item) for item in value)

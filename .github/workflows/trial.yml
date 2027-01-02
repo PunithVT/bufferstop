@@ -7,27 +7,13 @@ permissions:
 jobs:
   trial:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked
-      - run: npm install -g @anthropic-ai/claude-code@2.1.358
-      - run: npm ci; npm run build
+      - run: npm install -g @github/copilot@1.0.129 @openai/codex@0.180.0
+      - run: uv run python trial/trial.py copilot "$env:RUNNER_TEMP\t 1" 8123
         if: always()
-        working-directory: frontend
-      - run: uv run --locked --isolated --managed-python --group binary pyinstaller binary/bufferstop.spec
+      - run: uv run python trial/trial.py codex "$env:RUNNER_TEMP\t 2" 8124
         if: always()
-      - run: uv run python trial/trial.py $env:RUNNER_TEMP\t2 dist\bufferstop\bufferstop.exe hook
-        if: always()
-      - run: uv run pytest -q --tb=short tests/integration/test_program.py tests/integration/test_approval_flow.py
-        if: always()
-        env:
-          BUFFERSTOP_TEST_PROGRAM: ${{ github.workspace }}/dist/bufferstop/bufferstop.exe
-      - run: uv run --locked --isolated --managed-python --no-dev python binary/licenses.py > l.txt; (Get-Item l.txt,dist\bufferstop\bufferstop.exe).Length
-        if: always()
-        env:
-          PYTHONUTF8: "1"
-      - run: cd dist && mkdir ../release && 7z a "../release/x.zip" bufferstop && ls -la ../release
-        if: always()
-        shell: bash

@@ -25,8 +25,9 @@ class SharedMemory:
     def __init__(self, folder: Path) -> None:
         self._sessions = folder / "sessions"
         self._calls = folder / "calls"
+        self._agents = folder / "agents"
         try:
-            for path in (folder, self._sessions, self._calls):
+            for path in (folder, self._sessions, self._calls, self._agents):
                 path.mkdir(mode=0o700, exist_ok=True)
         except OSError as exc:
             raise SharedMemoryError(f"cannot use the memory folder {folder}: {exc}") from exc
@@ -50,6 +51,20 @@ class SharedMemory:
             folder.mkdir(mode=0o700, exist_ok=True)
         for label in wanted:
             (folder / label).touch(mode=0o600)
+
+    def join(self, agent: str, parent: str) -> str:
+        """The session that a subagent belongs to. Its parent may be a subagent too."""
+        session = self._parent_of(agent)
+        if session is None:
+            session = self._parent_of(parent) or parent
+            # Only a name, so that another program never reads a file that is half written.
+            (self._agents / f"{_checked(agent)}.{_checked(session)}").touch(mode=0o600)
+        return session
+
+    def _parent_of(self, agent: str) -> str | None:
+        for path in self._agents.glob(f"{_checked(agent)}.*"):
+            return path.name.partition(".")[2]
+        return None
 
     def announce(self, call: str, session: str) -> None:
         """The hook tells the gateway which session a call to one of its tools belongs to."""

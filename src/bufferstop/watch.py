@@ -58,7 +58,7 @@ def report(path: Path) -> str:
     except (OSError, UnicodeError) as exc:
         raise ConfigError(f"cannot read the audit log {path}: {exc}") from exc
     if not entries:
-        return f"{path} has no calls from a gateway that was started with --watch."
+        return f"{path} has no calls that were logged with --watch."
     lines = [f"Watched {_count(len(sessions), 'session')}, {_count(entries, 'log entry')}."]
     if not counts:
         return "\n".join([*lines, "The policy would have let everything through."])
