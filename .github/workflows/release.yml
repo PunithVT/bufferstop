@@ -29,4 +29,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          NOTES: Early version, not ready for production. See the README for how to install it.
+          NOTES: Early version, not ready for production. See the README for how to install it. After an update, print the settings of the hook again and replace the old ones.
