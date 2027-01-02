@@ -262,3 +262,40 @@ def test_known_python_servers(package: str, name: str, labels: set[Label], actio
 )
 def test_other_sources_of_python_servers_are_not_known(command: tuple[str, ...]) -> None:
     assert known_server(command, ()) is None
+
+
+def test_reading_from_an_online_service_is_not_external() -> None:
+    """Servers for mail and documents say of every tool that it uses an open world."""
+
+    def labels(name: str, *arguments: str, read_only: bool = True) -> frozenset[Label]:
+        hints = ToolAnnotations(open_world_hint=True, read_only_hint=read_only)
+        return draft(tool(name, *arguments, annotations=hints)).tools[name].labels
+
+    assert labels("search_gmail_messages", "query") == {U, P}
+    assert labels("get_gmail_message_content", "message_id") == {U, P}
+    assert labels("export_doc", "document_id", read_only=False) == {U, P, E}
+    assert labels("send_message", "text") == {U, E}
+    assert labels("get_page", "url") == {U, P, E}
+    assert labels("list-online-meetings", "top") == {U, P, E}
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "labels"),
+    [
+        ("slack_get_channel_history", ["channel_id"], {U, P}),
+        ("get_user_and_message_them", ["text"], {P, E}),
+        ("open_issue_comment", ["text"], {U, P, E}),
+        ("import_document", ["file_path", "url"], {U, P, E, D}),
+        ("send_report", ["channel", "file"], {P, E}),
+    ],
+)
+def test_what_a_name_says_about_sending(
+    name: str, arguments: list[str], labels: set[Label]
+) -> None:
+    assert draft(tool(name, *arguments)).tools[name].labels == labels
+
+
+def test_a_switch_is_not_an_address() -> None:
+    schema = {"type": "object", "properties": {"include_links": {"type": "boolean"}}}
+    rules = draft(Tool(name="get_thread", input_schema=schema)).tools
+    assert rules["get_thread"].labels == {U, P}
