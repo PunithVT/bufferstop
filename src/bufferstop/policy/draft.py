@@ -49,7 +49,12 @@ _OWN = frozenset(
     "customer client account contact balance payment invoice salary employee patient user profile "
     "config setting credential secret password env environment".split()
 )
-_HARMLESS = frozenset("time date timezone clock ping version calculate calculator current".split())
+_HARMLESS = frozenset(
+    "ago time date timezone clock ping version calculate calculator current".split()
+)
+# These say "web" only if the tool takes an address. Otherwise it may be a file in an account.
+_MAYBE_WEB = frozenset({"download", "url"})
+_KEYS = frozenset({"id", "ids", "key"})
 _ADDRESSES = frozenset("url uri link href endpoint webhook host domain".split())
 _FILES = frozenset("attachment file filename filepath path".split())
 _RECIPIENTS = frozenset("to cc bcc recipient recipients channel".split())
@@ -150,7 +155,10 @@ def _guess(tool: Tool, servers: Container[str]) -> tuple[Action, set[Label], lis
 
     reads, sends = bool(verbs & _READ), bool(verbs & _SEND)
     changes, runs = bool(verbs & _CHANGE), bool(verbs & _RUN)
-    web = bool(words & _WEB or arguments & _ADDRESSES)
+    address = bool(arguments & _ADDRESSES)
+    public = bool(words & (_WEB if address else _WEB - _MAYBE_WEB))
+    # Without an address or a key, it stays open where a download comes from.
+    web = public or address or bool(words & _MAYBE_WEB and not arguments & _KEYS)
     labels: set[Label] = set()
     remarks: list[str] = []
     own_words = _words(own_name)
@@ -166,7 +174,7 @@ def _guess(tool: Tool, servers: Container[str]) -> tuple[Action, set[Label], lis
     else:
         if reads:
             labels |= {Label.UNTRUSTED, Label.PRIVATE}
-            if words & _WEB:
+            if public:
                 labels.discard(Label.PRIVATE)
             elif words & _OWN:
                 labels.discard(Label.UNTRUSTED)
