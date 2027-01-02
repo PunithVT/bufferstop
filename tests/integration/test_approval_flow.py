@@ -399,7 +399,7 @@ def test_short_outage_does_not_end_the_wait() -> None:
     api = ApiClient("http://localhost", GATEWAY, httpx2.MockTransport(handle))
     decision = Decision(action=Action.REQUIRE_APPROVAL, rule="r", reason="r")
     ask = ApiApprover(api, SESSION, 5, poll_interval=0).ask(ToolCall(name="t"), decision)
-    assert asyncio.run(ask) is ApprovalStatus.APPROVED
+    assert asyncio.run(ask) == (ApprovalStatus.APPROVED, None)
 
 
 def test_approver_returns_only_final_states(clock: Clock) -> None:
@@ -413,7 +413,7 @@ def test_approver_returns_only_final_states(clock: Clock) -> None:
     api = ApiClient("http://localhost", GATEWAY, httpx2.MockTransport(handle))
     decision = Decision(action=Action.REQUIRE_APPROVAL, rule="r", reason="r")
     ask = ApiApprover(api, SESSION, 5, poll_interval=0).ask(ToolCall(name="t"), decision)
-    assert asyncio.run(ask) is ApprovalStatus.DENIED
+    assert asyncio.run(ask) == (ApprovalStatus.DENIED, None)
 
 
 def test_environment_proxy_is_not_used_for_loopback(monkeypatch: pytest.MonkeyPatch) -> None:

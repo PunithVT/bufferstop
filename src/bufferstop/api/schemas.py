@@ -74,6 +74,8 @@ class ApprovalState(BaseModel):
     id: str
     status: ApprovalStatus
     expires_at: datetime
+    # The name of the person, if their token has one.
+    decided_by: str | None = None
 
 
 class DrillState(StrEnum):

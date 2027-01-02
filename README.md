@@ -369,6 +369,19 @@ whatever name the gateway gives. You can leave the shared token in `.env` empty.
 - Names have up to 40 lower-case letters, digits and hyphens.
 - [The hook](#cover-claude-codes-own-tools) writes its own log, without a name.
 
+### Several people
+
+Give each person who approves a token of their own in `.env`:
+
+```bash
+BUFFERSTOP_OPERATOR_TOKENS=ana=<token>,ben=<token>
+```
+
+The log and the page then say who approved or denied a call, and the log says who stopped all tools. You
+can leave the shared `BUFFERSTOP_OPERATOR_TOKEN` empty, so that nobody can decide without a name. To take
+away someone's access, remove their token and restart the API. Everyone can decide every request, and all
+share one score for [drills](#approval-drills).
+
 ### Where a value came from
 
 An approval request also says where the agent had seen the values it uses, such as
@@ -413,7 +426,7 @@ start the API with `--migrate` once.
 - A drill keeps a copy of the request's arguments after the real request is decided, for up to 35
   minutes until it is shown, and then until it is answered or expires.
 - Real requests can look wrong too, so do not treat a strange one as "only a drill". Deny both.
-- The score belongs to the page, not to a person: everyone with the operator token shares it.
+- The score belongs to the page, not to a person: everyone who approves shares it.
 - We have not measured how much drills improve attention.
 
 ## Install without Python

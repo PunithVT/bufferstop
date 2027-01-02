@@ -45,8 +45,9 @@ bufferstop.example.com {
 }
 ```
 
-Limit who can reach it to your own network or VPN. Everyone who approves shares the one operator token,
-and there is no limit on attempts to guess it, so generate it as `.env.example` says.
+Limit who can reach it to your own network or VPN. Nothing limits attempts to guess a token, so generate
+each one as `.env.example` says. [Give each person their own](../README.md#several-people), so that the
+log says who decided.
 
 ## Check that it works
 
@@ -103,7 +104,8 @@ To change a token, edit `.env`, run `docker compose up --detach`, and restart th
 ## What is missing
 
 - An independent security review.
-- Accounts for the people who approve. The log does not say who did.
+- Accounts with single sign-on or a second factor. [Each person can have a token](../README.md#several-people),
+  but everyone with one can decide everything.
 - Several API servers at once. It may work with PostgreSQL, but nobody has tried it.
 - Memory limits for a tool server that is started with a command. Use your system's, such as
   `MemoryMax` in systemd.

@@ -47,7 +47,11 @@ from bufferstop.text import clean
 from bufferstop.tokens import ConfigError
 
 MAX_PENDING_PER_SESSION = 20
-ENTRIES_REMOVED = "old_entries_removed"  # The rule of the event that a clean-up adds.
+# Rules of the events that the API adds itself. No gateway may send them.
+ENTRIES_REMOVED = "old_entries_removed"
+STOPPED = "stopped_by_person"
+STOP_LIFTED = "stop_lifted_by_person"
+OWN_RULES = (ENTRIES_REMOVED, STOPPED, STOP_LIFTED)
 MIN_KEEP_DAYS = 31  # A day more than the drills of SCORE_PERIOD.
 _REMOVE_AT_ONCE = 1000
 # A drill waits this long, so that it does not appear next to the request it copies.
@@ -142,15 +146,11 @@ class Store:
             old = select(EventRow).order_by(EventRow.id.desc()).limit(1)
             newest_old = db.scalar(old if keep is None else old.where(EventRow.id < keep))
             if newest_old is not None and newest_old.seq is not None and newest_old.hash:
-                event = NewEvent(
-                    session="bufferstop-api",
-                    tool="(audit log)",
-                    argument_names=[],
-                    action=Action.ALLOW,
-                    rule=ENTRIES_REMOVED,
-                    reason=f"Entries up to {Link(newest_old.seq, newest_old.hash)} are older than "
+                event = _own_event(
+                    ENTRIES_REMOVED,
+                    f"Entries up to {Link(newest_old.seq, newest_old.hash)} are older than "
                     f"{days} days and were removed.",
-                    session_labels=[],
+                    tool="(audit log)",
                 )
                 _, sealed = self._add_event(db, event, last)
             last_id = None if newest_old is None else newest_old.id
@@ -251,16 +251,29 @@ class Store:
         with Session(self.engine) as db:
             return StopState.model_validate(db.get_one(StopRow, 1))
 
-    def set_stop(self, stopped: bool) -> StopState:
+    def set_stop(self, stopped: bool) -> tuple[StopState, bool]:
+        """Return the state, and whether this changed it."""
         with Session(self.engine) as db, db.begin():
             # Locked, so that a stop and a restart at the same moment happen one after
             # the other and neither answers with the other's result.
             row = db.get_one(StopRow, 1, with_for_update=True)
-            if row.stopped != stopped:  # Pressing stop twice keeps the time of the first.
+            changed = row.stopped != stopped
+            if changed:  # Pressing stop twice keeps the time of the first.
                 row.stopped = stopped
                 row.changed_at = self._clock()
                 db.flush()
-            return StopState.model_validate(row)
+            return StopState.model_validate(row), changed
+
+    def log_stop(self, stopped: bool, by: str | None) -> None:
+        what = "stopped all tool calls" if stopped else "allowed tool calls again"
+        self.add_event(
+            _own_event(
+                STOPPED if stopped else STOP_LIFTED,
+                f"{by or 'A person'} {what}.",
+                tool="(all tools)",
+                action=Action.DENY if stopped else Action.ALLOW,
+            )
+        )
 
     def add_approval(self, new: NewApproval) -> ApprovalState:
         with Session(self.engine) as db, db.begin():
@@ -317,7 +330,7 @@ class Store:
             self._add_drill_details(db, items)
             return items
 
-    def decide(self, approval_id: str, status: ApprovalStatus) -> Approval:
+    def decide(self, approval_id: str, status: ApprovalStatus, by: str | None = None) -> Approval:
         with Session(self.engine) as db, db.begin():
             now = self._expire_old(db)
             if status is ApprovalStatus.APPROVED and self._is_too_soon(db, approval_id, now):
@@ -326,7 +339,13 @@ class Store:
             changed = db.scalars(
                 update(ApprovalRow)
                 .where(ApprovalRow.id == approval_id, _is_pending, ApprovalRow.expires_at > now)
-                .values(status=status.value, decided_at=now, arguments=None, origins=None)
+                .values(
+                    status=status.value,
+                    decided_at=now,
+                    decided_by=by,
+                    arguments=None,
+                    origins=None,
+                )
                 .returning(ApprovalRow.id)
             ).all()
             found = _find(db, approval_id)
@@ -517,6 +536,18 @@ class Store:
         if found is None or found.status is not ApprovalStatus.PENDING:
             return False  # Reported as such by the caller.
         return now < _approve_from(found, _last_decision(db))
+
+
+def _own_event(rule: str, reason: str, *, tool: str, action: Action = Action.ALLOW) -> NewEvent:
+    return NewEvent(
+        session="bufferstop-api",
+        tool=tool,
+        argument_names=[],
+        action=action,
+        rule=rule,
+        reason=reason,
+        session_labels=[],
+    )
 
 
 def _take_turn(db: Session) -> Link:

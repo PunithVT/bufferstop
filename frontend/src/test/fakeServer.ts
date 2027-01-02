@@ -18,6 +18,7 @@ export function approval(id: string, change: Partial<Approval> = {}): Approval {
     created_at: new Date(Date.now()).toISOString(),
     expires_at: new Date(Date.now() + 300_000).toISOString(),
     decided_at: null,
+    decided_by: null,
     approve_from: null,
     drill: null,
     drill_change: null,

@@ -4,15 +4,15 @@ import asyncio
 import logging
 from collections.abc import Sequence
 from enum import StrEnum
-from typing import Protocol
+from typing import NamedTuple, Protocol
 from uuid import UUID
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from bufferstop.api_client import ApiClient, ApiError, ApiUnavailableError
 from bufferstop.finish import finish
 from bufferstop.models import Decision, Origin, ToolCall
-from bufferstop.text import clean, display_arguments
+from bufferstop.text import AGENT_NAME, clean, display_arguments
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +29,11 @@ class ApprovalStatus(StrEnum):
     WITHDRAWN = "withdrawn"  # The gateway stopped waiting, so the call did not run.
 
 
+class Answer(NamedTuple):
+    status: ApprovalStatus
+    by: str | None = None  # The person's name, if the API knows it.
+
+
 class ApprovalError(Exception):
     """No answer could be obtained. The message is shown to the agent."""
 
@@ -36,13 +41,14 @@ class ApprovalError(Exception):
 class Approver(Protocol):
     async def ask(
         self, call: ToolCall, decision: Decision, origins: Sequence[Origin] = ()
-    ) -> ApprovalStatus:
+    ) -> Answer:
         """Wait for the final status, or raise. The proxy blocks the call if this raises."""
 
 
 class _Approval(BaseModel):
     id: UUID
     status: ApprovalStatus
+    decided_by: str | None = Field(default=None, pattern=f"^{AGENT_NAME}$")
 
 
 class ApiApprover:
@@ -64,7 +70,7 @@ class ApiApprover:
 
     async def ask(
         self, call: ToolCall, decision: Decision, origins: Sequence[Origin] = ()
-    ) -> ApprovalStatus:
+    ) -> Answer:
         arguments = display_arguments(call.arguments)
         if len(arguments) > MAX_ARGUMENTS:
             # Shortening it would hide part of the call from the approver.
@@ -87,7 +93,7 @@ class ApiApprover:
         except (ApiError, TimeoutError, ValidationError):
             raise ApprovalError("The approval service did not give a valid answer.") from None
 
-    async def _wait(self, body: dict[str, object]) -> ApprovalStatus:
+    async def _wait(self, body: dict[str, object]) -> Answer:
         # A request cancelled half-way could leave an approval whose id is unknown and
         # which cannot be withdrawn.
         answer = await finish(self._client.post("/api/gateway/approvals", body))
@@ -101,7 +107,7 @@ class ApiApprover:
             await self._withdraw(path)
             raise
 
-    async def _poll(self, approval_id: UUID, path: str) -> ApprovalStatus:
+    async def _poll(self, approval_id: UUID, path: str) -> Answer:
         while True:
             await asyncio.sleep(self._poll_interval)
             try:
@@ -113,7 +119,7 @@ class ApiApprover:
             if current.status is ApprovalStatus.WITHDRAWN:
                 raise ApiError("the approval was withdrawn while waiting")
             if current.status is not ApprovalStatus.PENDING:
-                return current.status
+                return Answer(current.status, current.decided_by)
 
     async def _withdraw(self, path: str) -> None:
         """Take the request off the operator's page, because nobody waits for it now."""
