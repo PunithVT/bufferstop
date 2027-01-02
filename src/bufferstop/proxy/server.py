@@ -43,6 +43,7 @@ from bufferstop.proxy.questions import (
     returns_questions,
 )
 from bufferstop.proxy.results import check_description, check_result
+from bufferstop.proxy.time_limit import CallTimeoutError, TimeLimit
 from bufferstop.proxy.tool_lock import ToolLock
 from bufferstop.proxy.upstream import (
     ONLY_SERVER,
@@ -311,7 +312,9 @@ def create_proxy(
             await finish(audit.write(call, decision, engine.seen))
 
         interview = Interview(call, deliver, engine, log, stopped, watch)
-        ask = interview.ask if engine.may_ask(call.name) else None
+        seconds = engine.call_timeout(call.name)
+        limit = TimeLimit(None if watch else seconds)
+        ask = limit.around(interview.ask) if engine.may_ask(call.name) else None
         may_still_run = False
         try:
             async with servers.connected(call.name) as send:
@@ -321,8 +324,12 @@ def create_proxy(
                     return _blocked(refused.reason)
                 engine.record_sent(outcome)
                 may_still_run = True  # Until the server answers, even if the agent gives up.
-                result = await send(call.arguments, ask)
+                async with limit.running():
+                    result = await send(call.arguments, ask)
                 may_still_run = False
+        except CallTimeoutError:
+            logger.warning("A tool server took longer than %d seconds for a call", seconds)
+            return _error(f"The tool did not answer within {seconds} seconds. {_UNFINISHED}")
         except Exception as exc:
             if isinstance(exc, MCPError) and not isinstance(exc, _NO_ANSWER):
                 may_still_run = False

@@ -4,7 +4,7 @@ import re
 from collections.abc import Hashable
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -89,6 +89,10 @@ class ResultSize(BaseModel):
     files: int = Field(default=10_000_000, strict=True, ge=0, le=_MAX_SIZE)
 
 
+# Seconds. Up to a day.
+CallTimeout = Annotated[int, Field(strict=True, ge=1, le=86_400)]
+
+
 class ToolRule(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -99,6 +103,8 @@ class ToolRule(BaseModel):
     # Sensitive data this tool is meant to receive, such as a password for a login tool.
     accepts: frozenset[Category] = frozenset()
     result_size: ToolResultSize = Field(default_factory=ToolResultSize)
+    # Replaces the policy's `call_timeout` for this tool.
+    call_timeout: CallTimeout | None = None
     # Whether the tool server may ask the person a question while this tool runs.
     may_ask: bool = Field(default=False, strict=True)
 
@@ -297,9 +303,15 @@ class Policy(BaseModel):
     detection: DetectionRule = Field(default_factory=DetectionRule)
     destructive: DestructiveRule = Field(default_factory=DestructiveRule)
     result_size: ResultSize = Field(default_factory=ResultSize)
+    # How long a tool server may take for one call, without the time a person needs to answer.
+    call_timeout: CallTimeout = 600
     chains: tuple[ChainRule, ...] = ()
     agent_tools: AgentToolsRule = Field(default_factory=AgentToolsRule)
     tools: dict[str, ToolRule]
+
+    @property
+    def longest_call(self) -> int:
+        return max(self.call_timeout, *(tool.call_timeout or 0 for tool in self.tools.values()), 0)
 
     @model_validator(mode="after")
     def _chains_must_be_possible(self) -> Self:

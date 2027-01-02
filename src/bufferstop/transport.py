@@ -13,7 +13,7 @@ import socket
 import sys
 import threading
 from collections.abc import AsyncIterator, Callable, Container, Iterable, Iterator
-from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
@@ -37,7 +37,6 @@ from bufferstop.http_client import MAX_MESSAGE, LimitedClient
 from bufferstop.proxy.questions import FORMS_ONLY, QuestionRouter
 from bufferstop.proxy.upstream import (
     ONLY_SERVER,
-    DirectUpstream,
     ToolClient,
     ToolServers,
     Upstream,
@@ -49,6 +48,8 @@ from bufferstop.tokens import AGENT_TOKEN, ConfigError, read_token
 
 LOOPBACK = "127.0.0.1"
 _SLOW = 10  # Seconds before a server that is still starting is named.
+_RECONNECT_TIMEOUT = 60
+_END_TIMEOUT = 5
 
 
 logger = logging.getLogger(__name__)
@@ -78,11 +79,12 @@ def describe(server: str) -> str:
 
 @asynccontextmanager
 async def connect_servers(
-    servers: Servers, asking: Container[str] = ()
+    servers: Servers, asking: Container[str] = (), longest_call: int = 0
 ) -> AsyncIterator[ToolServers]:
     """Connect to every tool server, or to none: a missing one is reported at the start.
 
     Only the servers in `asking` are told that they can ask a question during a call.
+    `longest_call` is how many seconds the policy gives the slowest tool.
     """
     async with AsyncExitStack() as stack:
         connected = {}
@@ -93,7 +95,7 @@ async def connect_servers(
             )
             try:
                 connected[name] = await stack.enter_async_context(
-                    _connect(name, server, name in asking)
+                    _connect(name, server, name in asking, longest_call)
                 )
             finally:
                 notice.cancel()
@@ -101,7 +103,9 @@ async def connect_servers(
 
 
 @asynccontextmanager
-async def _connect(name: str, config: ServerConfig, asks: bool) -> AsyncIterator[Upstream]:
+async def _connect(
+    name: str, config: ServerConfig, asks: bool, longest_call: int
+) -> AsyncIterator[Upstream]:
     """Start the tool server as a process, or connect to it over Streamable HTTP."""
     questions = QuestionRouter() if asks else None
 
@@ -112,24 +116,45 @@ async def _connect(name: str, config: ServerConfig, asks: bool) -> AsyncIterator
             transport, elicitation_callback=questions, elicitation_capabilities=FORMS_ONLY
         )
 
-    if config.url is None:
-        command = list(config.command)
-        if config.sandbox is not None:
-            command = config.sandbox.wrap(command)
-        _check_program(command[0])
-        server = StdioServerParameters(
-            command=command[0],
-            args=command[1:],
-            env={name: os.environ[name] for name in config.env},
-        )
-        if config.sandbox is None:
-            async with _opened(client_for(server), name) as client:
-                yield DirectUpstream(client, questions)
-            return
-        with _separate_errors() as errors:
-            async with _opened(client_for(stdio_client(server, errlog=errors)), name) as client:
-                yield DirectUpstream(client, questions)
+    opened = _process(config) if config.url is None else _http(config, longest_call)
+    async with opened as transport:
+        failed: Exception | None = None
+        async with anyio.create_task_group() as tasks:
+            upstream = ReconnectingUpstream(lambda: client_for(transport()), tasks, name, questions)
+            try:
+                async with upstream.session():
+                    pass  # Report a server that does not work before serving the agent.
+            except Exception as exc:
+                failed = exc
+            else:
+                yield upstream
+            tasks.cancel_scope.cancel()
+        if failed is not None:
+            raise failed  # Here, because the task group would put it into a group.
+
+
+@asynccontextmanager
+async def _process(config: ServerConfig) -> AsyncIterator[Callable[[], Any]]:
+    """Yields what starts the server. Each start uses the command that was checked at first."""
+    command = list(config.command)
+    if config.sandbox is not None:
+        command = config.sandbox.wrap(command)
+    _check_program(command[0])
+    server = StdioServerParameters(
+        command=command[0],
+        args=command[1:],
+        env={name: os.environ[name] for name in config.env},
+    )
+    if config.sandbox is None:
+        yield lambda: server
         return
+    with _separate_errors() as errors:
+        yield lambda: stdio_client(server, errlog=errors)
+
+
+@asynccontextmanager
+async def _http(config: ServerConfig, longest_call: int) -> AsyncIterator[Callable[[], Any]]:
+    assert config.url is not None  # noqa: S101 - for the type checker
     url, loopback = check_url(config.url, "the tool server URL")
     headers = {}
     if config.token_env is not None:
@@ -137,30 +162,21 @@ async def _connect(name: str, config: ServerConfig, asks: bool) -> AsyncIterator
     async with LimitedClient(
         headers=headers,
         auth=None if config.sign_in is None else stored_sign_in(str(url), config.sign_in),
-        timeout=httpx2.Timeout(30, read=300),
+        # The policy's time limit must come first, because it says more about what happened.
+        timeout=httpx2.Timeout(30, read=max(300, longest_call + 30)),
         # A proxy set in the environment must not see loopback traffic.
         trust_env=not loopback,
     ) as http:
-
-        def connect() -> Client:
-            transport = streamable_http_client(
-                str(url),
-                http_client=http,
-                # A server that ignores the goodbye would otherwise delay the exit for minutes.
-                terminate_on_close=False,
-                # One failed request must not end the gateway: a restart forgets the session's
-                # labels, so a tool server could use that to clear them.
-                keep_open_on_network_error=True,
-                max_sse_event_size=MAX_MESSAGE,
-            )
-            return client_for(transport)
-
-        async with anyio.create_task_group() as tasks:
-            upstream = HttpUpstream(connect, tasks, name, questions)
-            async with upstream.session():
-                pass  # Report a server that cannot be reached before serving the agent.
-            yield upstream
-            tasks.cancel_scope.cancel()
+        yield lambda: streamable_http_client(
+            str(url),
+            http_client=http,
+            # A server that ignores the goodbye would otherwise delay the exit for minutes.
+            terminate_on_close=False,
+            # One failed request must not end the gateway: a restart forgets the session's
+            # labels, so a tool server could use that to clear them.
+            keep_open_on_network_error=True,
+            max_sse_event_size=MAX_MESSAGE,
+        )
 
 
 def check_servers(servers: Servers, files: Iterable[Path]) -> None:
@@ -279,8 +295,8 @@ def _separate_errors() -> Iterator[TextIO]:
     copier.join(2)
 
 
-class HttpUpstream:
-    """Connects again when the server has forgotten the session, for example after a restart.
+class ReconnectingUpstream:
+    """Connects again when a server has forgotten the session, and starts a crashed one again.
 
     The failed call is not repeated, because it may have had an effect. The next one works.
     """
@@ -298,6 +314,7 @@ class HttpUpstream:
         self._tasks = tasks
         self._lock = anyio.Lock()
         self._current: _Connection | None = None
+        self._was_connected = False
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[ToolClient]:
@@ -317,7 +334,12 @@ class HttpUpstream:
     async def _join(self) -> "_Connection":
         async with self._lock:
             if self._current is None:
-                self._current = await self._tasks.start(self._hold)
+                if self._was_connected:
+                    logger.warning("Connecting to %s again", describe(self._name))
+                # The first start has no limit, because it may have to download the server.
+                with anyio.fail_after(_RECONNECT_TIMEOUT if self._was_connected else None):
+                    self._current = await self._tasks.start(self._hold)
+                self._was_connected = True
             self._current.users += 1
             return self._current
 
@@ -373,8 +395,7 @@ async def _opened(client: Client, name: str) -> AsyncIterator[Client]:
 
 async def serve_agent(proxy: Server[Any], port: int | None) -> None:
     if port is None:
-        async with stdio_server() as (read, write):
-            await proxy.run(read, write, proxy.create_initialization_options())
+        await _serve_stdio(proxy)
         return
     app = RequireToken(
         proxy.streamable_http_app(host=LOOPBACK), read_token(os.environ, AGENT_TOKEN)
@@ -389,6 +410,55 @@ async def serve_agent(proxy: Server[Any], port: int | None) -> None:
             timeout_graceful_shutdown=5,
         )
         await uvicorn.Server(config).serve(sockets=[listener])
+
+
+async def _serve_stdio(proxy: Server[Any]) -> None:
+    with _stdin_that_can_end() as (stdin, end):
+
+        async def serve() -> None:
+            async with stdio_server(stdin) as (read, write):
+                await proxy.run(read, write, proxy.create_initialization_options())
+
+        serving = asyncio.ensure_future(serve())
+        try:
+            await asyncio.shield(serving)
+        except asyncio.CancelledError:
+            end()
+            with anyio.CancelScope(shield=True):
+                await asyncio.wait([serving], timeout=_END_TIMEOUT)
+                if serving.cancel():
+                    await asyncio.wait([serving], timeout=_END_TIMEOUT)
+            raise
+
+
+@contextmanager
+def _stdin_that_can_end() -> Iterator[tuple[anyio.AsyncFile[str] | None, Callable[[], None]]]:
+    """Yield stdin, and what makes it look closed.
+
+    A thread that waits for input cannot be interrupted. Without this, a gateway that is told to
+    stop would wait until the agent closes the connection.
+    """
+    if sys.platform == "win32":  # Nothing there asks a program to stop like SIGTERM does.
+        yield None, lambda: None
+        return
+    ours, theirs = socket.socketpair()
+
+    def copy() -> None:
+        with suppress(OSError):  # The gateway is stopping.
+            while chunk := os.read(0, 65536):
+                theirs.sendall(chunk)
+        end()
+
+    def end() -> None:
+        with suppress(OSError):
+            theirs.shutdown(socket.SHUT_RDWR)
+
+    threading.Thread(target=copy, name="bufferstop-stdin", daemon=True).start()
+    with ours, ours.makefile("r", encoding="utf-8", errors="replace", newline="\n") as stdin:
+        try:
+            yield anyio.wrap_file(stdin), end
+        finally:
+            end()
 
 
 def _listen(port: int) -> socket.socket:
